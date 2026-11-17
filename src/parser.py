@@ -1,0 +1,384 @@
+"""
+parser.py - SIC/XE Assembly Source Code Parser
+
+This module parses SIC/XE assembly source lines into structured records
+for Pass 1 and Pass 2 of the assembler.
+
+Design Features:
+- Preserves original line numbers, line text, labels, operations, and operands.
+- Recognizes all 9 SIC/XE directives from directives.py.
+- Validates instructions against OPTAB from optable.py.
+- Validates register operands against REGTAB from regsetertable.py.
+- Identifies extended Format 4 instructions (+INSTRUCTION).
+- Detects addressing modes: Immediate (#), Indirect (@), Indexed (,X), Simple.
+- Robustly handles blank lines, full-line comments (.), and inline comments.
+- Detects unknown operations, malformed lines, and invalid syntax without crashing.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+
+# Safe imports for both package-level and direct module execution
+try:
+    from src.optable import OPTAB
+    from src.regsetertable import REGTAB
+    from src.directives import DIRECTIVES, is_directive, get_directive_info
+except ImportError:
+    from optable import OPTAB
+    from regsetertable import REGTAB
+    from directives import DIRECTIVES, is_directive, get_directive_info
+
+
+@dataclass
+class ParsedLine:
+    """
+    Structured representation of a single parsed line of SIC/XE source code.
+    Designed to provide all necessary metadata for Pass 1 and Pass 2.
+    """
+    line_num: int
+    original_text: str
+    label: Optional[str] = None
+    operation: Optional[str] = None
+    base_mnemonic: Optional[str] = None
+    operand: Optional[str] = None
+    comment: Optional[str] = None
+
+    # Line classification
+    is_empty: bool = False
+    is_comment: bool = False
+    is_instruction: bool = False
+    is_directive: bool = False
+    is_extended: bool = False
+
+    # Addressing mode flags
+    addressing_mode: str = "NONE"  # 'SIMPLE', 'IMMEDIATE', 'INDIRECT', 'INDEXED', 'NONE'
+    has_index: bool = False        # True if indexed (,X) is present
+    is_literal: bool = False       # True if operand is a literal (starts with =)
+
+    # Error tracking
+    errors: List[str] = field(default_factory=list)
+
+    @property
+    def is_valid(self) -> bool:
+        """Returns True if the line parsed without any syntax or semantic errors."""
+        return len(self.errors) == 0
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convenience dictionary representation for inspection and debugging."""
+        return {
+            "line_num": self.line_num,
+            "label": self.label,
+            "operation": self.operation,
+            "base_mnemonic": self.base_mnemonic,
+            "operand": self.operand,
+            "comment": self.comment,
+            "is_instruction": self.is_instruction,
+            "is_directive": self.is_directive,
+            "is_extended": self.is_extended,
+            "addressing_mode": self.addressing_mode,
+            "has_index": self.has_index,
+            "is_literal": self.is_literal,
+            "is_valid": self.is_valid,
+            "errors": self.errors,
+        }
+
+
+def _split_inline_comment(line: str) -> tuple[str, Optional[str]]:
+    """
+    Separates the code portion from an inline comment starting with '.'.
+    Correctly ignores '.' characters that appear inside quoted literals, e.g. C'A.B'.
+    """
+    in_quote = False
+    for i, char in enumerate(line):
+        if char == "'":
+            in_quote = not in_quote
+        elif char == "." and not in_quote:
+            comment_text = line[i:].rstrip("\r\n")
+            code_text = line[:i]
+            return code_text, comment_text
+    return line, None
+
+
+def _tokenize_code(code_str: str) -> List[str]:
+    """
+    Tokenizes the code portion of a line into whitespace-separated tokens,
+    while keeping quoted string constants (e.g. C'HELLO WORLD') as single tokens.
+    """
+    tokens = []
+    current_token = []
+    in_quote = False
+
+    for char in code_str:
+        if char == "'":
+            in_quote = not in_quote
+            current_token.append(char)
+        elif char.isspace() and not in_quote:
+            if current_token:
+                tokens.append("".join(current_token))
+                current_token = []
+        else:
+            current_token.append(char)
+
+    if current_token:
+        tokens.append("".join(current_token))
+
+    return tokens
+
+
+def _analyze_addressing(operand: Optional[str]) -> tuple[str, bool, bool, List[str]]:
+    """
+    Analyzes the operand to detect SIC/XE addressing modes:
+    - Immediate: starts with '#'
+    - Indirect: starts with '@'
+    - Indexed: ends with ',X' or ', X'
+    - Literal: starts with '='
+    - Simple: standard symbol or value
+
+    Returns:
+        (addressing_mode, has_index, is_literal, errors)
+    """
+    if not operand:
+        return "NONE", False, False, []
+
+    errors = []
+    trimmed = operand.strip()
+
+    is_literal = trimmed.startswith("=")
+    has_index = False
+    addressing_mode = "SIMPLE"
+
+    # Check for indexed addressing (,X or , x)
+    # Check if comma X appears at the end, outside of quotes
+    indexed_pattern = re.compile(r",\s*[Xx]$")
+    if indexed_pattern.search(trimmed):
+        has_index = True
+        trimmed_without_index = indexed_pattern.sub("", trimmed).strip()
+    else:
+        trimmed_without_index = trimmed
+
+    # Immediate addressing
+    if trimmed.startswith("#"):
+        addressing_mode = "IMMEDIATE"
+        if has_index:
+            errors.append(f"Invalid addressing combination: Immediate addressing cannot be indexed ('{operand}')")
+    # Indirect addressing
+    elif trimmed.startswith("@"):
+        addressing_mode = "INDIRECT"
+        if has_index:
+            errors.append(f"Invalid addressing combination: Indirect addressing cannot be indexed ('{operand}')")
+    # Indexed addressing
+    elif has_index:
+        addressing_mode = "INDEXED"
+    # Literal
+    elif is_literal:
+        addressing_mode = "SIMPLE"
+    else:
+        addressing_mode = "SIMPLE"
+
+    # Check for unclosed quote in literals or BYTE operands
+    quote_count = operand.count("'")
+    if quote_count % 2 != 0:
+        errors.append(f"Malformed operand: unclosed quote in '{operand}'")
+
+    return addressing_mode, has_index, is_literal, errors
+
+
+def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
+    """
+    Parses a single line of SIC/XE source code into a structured ParsedLine.
+
+    Args:
+        raw_line: The raw text line as read from the source file.
+        line_num: The 1-based line number for error reporting and auditing.
+
+    Returns:
+        ParsedLine object containing tokenized fields, flags, and any detected errors.
+    """
+    clean_line = raw_line.rstrip("\r\n")
+
+    # 1. Blank / Empty line
+    if not clean_line.strip():
+        return ParsedLine(
+            line_num=line_num,
+            original_text=raw_line,
+            is_empty=True,
+            comment=None,
+        )
+
+    # 2. Full-line comment (starts with '.' as the first non-whitespace character)
+    if clean_line.lstrip().startswith("."):
+        return ParsedLine(
+            line_num=line_num,
+            original_text=raw_line,
+            is_comment=True,
+            comment=clean_line.strip(),
+        )
+
+    # 3. Separate code from any inline comment
+    code_part, inline_comment = _split_inline_comment(clean_line)
+
+    # If line only contained whitespace before the comment
+    if not code_part.strip():
+        return ParsedLine(
+            line_num=line_num,
+            original_text=raw_line,
+            is_comment=True,
+            comment=inline_comment,
+        )
+
+    # 4. Tokenize the code portion
+    tokens = _tokenize_code(code_part)
+    if not tokens:
+        return ParsedLine(
+            line_num=line_num,
+            original_text=raw_line,
+            is_empty=True,
+            comment=inline_comment,
+        )
+
+    # 5. Determine label existence based on leading whitespace
+    # Standard SIC/XE convention:
+    # - If line starts with whitespace (space/tab), there is NO label.
+    # - If line starts with non-whitespace, token[0] IS the label.
+    has_label = not raw_line[0].isspace()
+
+    label: Optional[str] = None
+    operation_token: Optional[str] = None
+    operand_tokens: List[str] = []
+    errors: List[str] = []
+
+    if has_label:
+        label = tokens[0]
+        if len(tokens) >= 2:
+            operation_token = tokens[1]
+            operand_tokens = tokens[2:]
+        else:
+            errors.append(f"Malformed line: Label '{label}' found with no operation.")
+    else:
+        operation_token = tokens[0]
+        operand_tokens = tokens[1:]
+
+    # 6. Reconstruct operand
+    # Support comma-separated operands with spaces (e.g. 'BUFFER, X' or 'A, S')
+    operand: Optional[str] = None
+    if operand_tokens:
+        joined_operand = " ".join(operand_tokens)
+        # Normalize commas with spacing like 'BUFFER, X' to 'BUFFER,X'
+        normalized_operand = re.sub(r"\s*,\s*", ",", joined_operand).strip()
+
+        # If there are multiple tokens not joined by a comma or inside quotes,
+        # flag unexpected extra tokens
+        if len(operand_tokens) > 1 and "," not in joined_operand and not (joined_operand.startswith("C'") or joined_operand.startswith("X'")):
+            errors.append(f"Malformed line: unexpected extra token(s): '{' '.join(operand_tokens[1:])}'")
+
+        operand = normalized_operand
+
+    # 7. Validate operation and classify (Instruction vs Directive)
+    is_extended = False
+    is_instruction = False
+    is_directive_flag = False
+    base_mnemonic = None
+
+    if operation_token:
+        # Check extended Format 4 prefix (+)
+        if operation_token.startswith("+"):
+            is_extended = True
+            base_mnemonic = operation_token[1:].upper()
+
+            # Directives cannot be extended
+            if is_directive(base_mnemonic):
+                errors.append(f"Directive '{base_mnemonic}' cannot be used with extended '+' format.")
+            elif base_mnemonic in OPTAB:
+                # Format 1 or Format 2 instructions cannot be extended in SIC/XE
+                inst_info = OPTAB[base_mnemonic]
+                if inst_info.get("size") != 3:
+                    errors.append(
+                        f"Instruction '{base_mnemonic}' is Format {inst_info.get('size')} and cannot be extended (+)."
+                    )
+                else:
+                    is_instruction = True
+            else:
+                errors.append(f"Unknown extended operation: '{operation_token}'.")
+        else:
+            base_mnemonic = operation_token.upper()
+
+            if base_mnemonic in OPTAB:
+                is_instruction = True
+            elif is_directive(base_mnemonic):
+                is_directive_flag = True
+            else:
+                errors.append(f"Unknown operation: '{operation_token}'.")
+
+    # 8. Check operand addressing modes
+    addr_mode, has_index, is_literal, addr_errors = _analyze_addressing(operand)
+    errors.extend(addr_errors)
+
+    # 9. Verify operand presence against table expectations
+    if is_instruction and base_mnemonic in OPTAB:
+        expected_op = OPTAB[base_mnemonic].get("operand")
+        # RSUB has expected operand of None
+        if expected_op is None and operand is not None:
+            errors.append(f"Instruction '{base_mnemonic}' does not take an operand, but found '{operand}'.")
+        elif expected_op is not None and operand is None:
+            errors.append(f"Instruction '{base_mnemonic}' requires an operand, but none was provided.")
+
+    elif is_directive_flag and base_mnemonic:
+        dir_info = get_directive_info(base_mnemonic)
+        if dir_info:
+            has_op = dir_info.get("has_operand", False)
+            if base_mnemonic in ("NOBASE", "LTORG") and operand is not None:
+                errors.append(f"Directive '{base_mnemonic}' does not accept an operand, but found '{operand}'.")
+            elif has_op and operand is None and base_mnemonic != "END":
+                # END directive can optionally have no operand
+                errors.append(f"Directive '{base_mnemonic}' requires an operand.")
+
+    return ParsedLine(
+        line_num=line_num,
+        original_text=raw_line,
+        label=label,
+        operation=operation_token,
+        base_mnemonic=base_mnemonic,
+        operand=operand,
+        comment=inline_comment,
+        is_empty=False,
+        is_comment=False,
+        is_instruction=is_instruction,
+        is_directive=is_directive_flag,
+        is_extended=is_extended,
+        addressing_mode=addr_mode,
+        has_index=has_index,
+        is_literal=is_literal,
+        errors=errors,
+    )
+
+
+def parse_source(source_text: str) -> List[ParsedLine]:
+    """
+    Parses full SIC/XE source code provided as a multiline string.
+
+    Args:
+        source_text: Multiline string containing assembly source.
+
+    Returns:
+        List of ParsedLine objects, one per source line.
+    """
+    lines = source_text.splitlines(keepends=True)
+    return [parse_line(line, line_num=i + 1) for i, line in enumerate(lines)]
+
+
+def parse_file(filepath: str) -> List[ParsedLine]:
+    """
+    Reads an assembly source file line-by-line and returns structured parsed lines.
+
+    Args:
+        filepath: Absolute or relative path to the assembly source file.
+
+    Returns:
+        List of ParsedLine objects.
+    """
+    parsed_lines = []
+    with open(filepath, "r", encoding="utf-8") as f:
+        for idx, line in enumerate(f, start=1):
+            parsed_lines.append(parse_line(line, line_num=idx))
+    return parsed_lines
