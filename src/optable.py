@@ -43,4 +43,7 @@ OPTAB = {
     "RMO":   {"opcode": "AC", "size": 2, "operand": "r,r"},
     "SUBR":  {"opcode": "94", "size": 2, "operand": "r,r"},
     "TIXR":  {"opcode": "B8", "size": 2, "operand": "r"},
+    "SHIFTL": {"opcode": "A4", "size": 2, "operand": "r,n"},
+    "SHIFTR": {"opcode": "A8", "size": 2, "operand": "r,n"},
+    "SVC":    {"opcode": "B0", "size": 2, "operand": "n"},
 }

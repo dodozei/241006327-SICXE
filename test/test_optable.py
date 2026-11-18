@@ -32,21 +32,24 @@ def run_tests():
     # 1. Total Instruction Count Verification
     # -------------------------------------------------------------
     print("\n--- Test 1: Total Instruction Count in OPTAB ---")
-    assert_test(len(OPTAB) == 40, f"OPTAB contains 40 instructions (got {len(OPTAB)})")
+    assert_test(len(OPTAB) == 43, f"OPTAB contains 43 instructions (got {len(OPTAB)})")
 
     # -------------------------------------------------------------
     # 2. Format 2 Instruction Verification
     # -------------------------------------------------------------
-    print("\n--- Test 2: Newly Added Format 2 Instructions ---")
+    print("\n--- Test 2: Format 2 Instructions Verification ---")
     expected_format2 = {
-        "ADDR":  {"opcode": "90", "size": 2, "operand": "r,r"},
-        "COMPR": {"opcode": "A0", "size": 2, "operand": "r,r"},
-        "DIVR":  {"opcode": "9C", "size": 2, "operand": "r,r"},
-        "MULR":  {"opcode": "98", "size": 2, "operand": "r,r"},
-        "RMO":   {"opcode": "AC", "size": 2, "operand": "r,r"},
-        "SUBR":  {"opcode": "94", "size": 2, "operand": "r,r"},
-        "TIXR":  {"opcode": "B8", "size": 2, "operand": "r"},
-        "CLEAR": {"opcode": "B4", "size": 2, "operand": "r"},  # Previously existed
+        "ADDR":   {"opcode": "90", "size": 2, "operand": "r,r"},
+        "COMPR":  {"opcode": "A0", "size": 2, "operand": "r,r"},
+        "DIVR":   {"opcode": "9C", "size": 2, "operand": "r,r"},
+        "MULR":   {"opcode": "98", "size": 2, "operand": "r,r"},
+        "RMO":    {"opcode": "AC", "size": 2, "operand": "r,r"},
+        "SUBR":   {"opcode": "94", "size": 2, "operand": "r,r"},
+        "TIXR":   {"opcode": "B8", "size": 2, "operand": "r"},
+        "CLEAR":  {"opcode": "B4", "size": 2, "operand": "r"},
+        "SHIFTL": {"opcode": "A4", "size": 2, "operand": "r,n"},
+        "SHIFTR": {"opcode": "A8", "size": 2, "operand": "r,n"},
+        "SVC":    {"opcode": "B0", "size": 2, "operand": "n"},
     }
 
     for mnemonic, expected_info in expected_format2.items():
