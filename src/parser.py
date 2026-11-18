@@ -329,6 +329,49 @@ def _validate_byte_operand(operand: str) -> List[str]:
     return errors
 
 
+def _validate_label(label: str, errors: List[str]) -> None:
+    """
+    Validates a SIC/XE label token and appends any errors to the provided list.
+
+    Rules (applied in order):
+      A. Syntax: must match ^[A-Za-z][A-Za-z0-9]*$ — starts with a letter,
+         followed only by letters or digits.  No maximum length is imposed.
+      B. Reserved directives: label (case-insensitive) must not match any
+         assembler directive recognised by the directives table.
+      C. Reserved mnemonics: label (case-insensitive) must not match any
+         instruction in OPTAB.
+
+    Args:
+        label:  The raw label token extracted from column 0 of the source line.
+        errors: Mutable list to which error strings are appended.
+                Each error string contains the word 'label' (lowercase) so that
+                callers can detect label errors with a simple substring check.
+    """
+    # A. Syntax check
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9]*', label):
+        errors.append(
+            f"Invalid label '{label}': a label must start with a letter and "
+            "contain only letters and digits."
+        )
+        return  # skip reserved-name checks — string is not a legal identifier
+
+    upper_label = label.upper()
+
+    # B. Reserved directive names
+    if is_directive(upper_label):
+        errors.append(
+            f"Invalid label '{label}': '{label}' is a reserved directive name "
+            "and cannot be used as a label."
+        )
+
+    # C. Reserved instruction mnemonics
+    if upper_label in OPTAB:
+        errors.append(
+            f"Invalid label '{label}': '{label}' is a reserved instruction mnemonic "
+            "and cannot be used as a label."
+        )
+
+
 def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
     """
     Parses a single line of SIC/XE source code into a structured ParsedLine.
@@ -395,6 +438,7 @@ def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
 
     if has_label:
         label = tokens[0]
+        _validate_label(label, errors)
         if len(tokens) >= 2:
             operation_token = tokens[1]
             operand_tokens = tokens[2:]
