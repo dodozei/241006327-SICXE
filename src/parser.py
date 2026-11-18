@@ -126,14 +126,18 @@ def _tokenize_code(code_str: str) -> List[str]:
     return tokens
 
 
-def _analyze_addressing(operand: Optional[str]) -> tuple[str, bool, bool, List[str]]:
+def _analyze_addressing(operand: Optional[str], inst_size: Optional[int] = None) -> tuple[str, bool, bool, List[str]]:
     """
     Analyzes the operand to detect SIC/XE addressing modes:
     - Immediate: starts with '#'
     - Indirect: starts with '@'
-    - Indexed: ends with ',X' or ', X'
+    - Indexed: ends with ',X' or ', X' (for memory-referencing instructions)
     - Literal: starts with '='
     - Simple: standard symbol or value
+
+    Args:
+        operand: Normalized operand string.
+        inst_size: Instruction size from OPTAB (Format 2 = 2 bytes, Format 3 = 3 bytes, etc.).
 
     Returns:
         (addressing_mode, has_index, is_literal, errors)
@@ -143,6 +147,15 @@ def _analyze_addressing(operand: Optional[str]) -> tuple[str, bool, bool, List[s
 
     errors = []
     trimmed = operand.strip()
+
+    # Format 2 instructions (size == 2) operate exclusively on registers, never memory.
+    # Therefore, a trailing ',X' designates Register X, NOT indexed memory addressing.
+    if inst_size == 2:
+        if trimmed.startswith("#") or trimmed.startswith("@"):
+            errors.append(f"Format 2 instruction does not support immediate or indirect addressing: '{operand}'")
+        if trimmed.startswith("="):
+            errors.append(f"Format 2 instruction does not support literal operands: '{operand}'")
+        return "NONE", False, False, errors
 
     is_literal = trimmed.startswith("=")
     has_index = False
@@ -279,6 +292,7 @@ def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
     is_instruction = False
     is_directive_flag = False
     base_mnemonic = None
+    inst_size: Optional[int] = None
 
     if operation_token:
         # Check extended Format 4 prefix (+)
@@ -298,6 +312,7 @@ def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
                     )
                 else:
                     is_instruction = True
+                    inst_size = 4
             else:
                 errors.append(f"Unknown extended operation: '{operation_token}'.")
         else:
@@ -305,13 +320,14 @@ def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
 
             if base_mnemonic in OPTAB:
                 is_instruction = True
+                inst_size = OPTAB[base_mnemonic].get("size")
             elif is_directive(base_mnemonic):
                 is_directive_flag = True
             else:
                 errors.append(f"Unknown operation: '{operation_token}'.")
 
     # 8. Check operand addressing modes
-    addr_mode, has_index, is_literal, addr_errors = _analyze_addressing(operand)
+    addr_mode, has_index, is_literal, addr_errors = _analyze_addressing(operand, inst_size=inst_size)
     errors.extend(addr_errors)
 
     # 9. Verify operand presence against table expectations

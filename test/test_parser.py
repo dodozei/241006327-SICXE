@@ -95,6 +95,27 @@ def run_tests():
     assert_test(lit.is_literal and lit.operand == "=C'EOF'",
                 "Literal operand detected (=C'EOF')")
 
+    # Format 2 Register Instructions with Register X (Regression: Must NOT be indexed!)
+    f2_compr_space = parse_line("        COMPR   A, X")
+    assert_test(f2_compr_space.operand == "A,X" and not f2_compr_space.has_index and f2_compr_space.addressing_mode != "INDEXED",
+                "COMPR A, X is NOT indexed (has_index=False, addressing_mode!=INDEXED)")
+
+    f2_compr_nospace = parse_line("        COMPR   A,X")
+    assert_test(f2_compr_nospace.operand == "A,X" and not f2_compr_nospace.has_index and f2_compr_nospace.addressing_mode == "NONE",
+                "COMPR A,X has addressing_mode='NONE'")
+
+    f2_rmo = parse_line("        RMO     S, X")
+    assert_test(f2_rmo.operand == "S,X" and not f2_rmo.has_index and f2_rmo.addressing_mode == "NONE",
+                "RMO S, X is NOT indexed (has_index=False)")
+
+    f2_clear = parse_line("        CLEAR   X")
+    assert_test(f2_clear.operand == "X" and not f2_clear.has_index and f2_clear.addressing_mode == "NONE",
+                "CLEAR X is NOT indexed (addressing_mode='NONE')")
+
+    f2_tixr = parse_line("        TIXR    T")
+    assert_test(f2_tixr.operand == "T" and not f2_tixr.has_index and f2_tixr.addressing_mode == "NONE",
+                "TIXR T has addressing_mode='NONE'")
+
     # -------------------------------------------------------------
     # 4. Assembler Directives Recognition (All 9)
     # -------------------------------------------------------------
