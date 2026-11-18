@@ -195,6 +195,64 @@ def run_tests():
     assert_test(not unclosed.is_valid and any("unclosed quote" in e for e in unclosed.errors),
                 "Detected unclosed quote in BYTE operand")
 
+    # Invalid Format 2 register operands (TDD: testing for register validation)
+    reg_err1 = parse_line("        CLEAR   Z", line_num=23)
+    assert_test(not reg_err1.is_valid and any("register" in e.lower() for e in reg_err1.errors),
+                "Rejected invalid single register for CLEAR (Z)",
+                f"is_valid={reg_err1.is_valid}, errors={reg_err1.errors}")
+
+    reg_err2 = parse_line("        COMPR   A, Z", line_num=24)
+    assert_test(not reg_err2.is_valid and any("register" in e.lower() for e in reg_err2.errors),
+                "Rejected invalid second register for COMPR (A, Z)",
+                f"is_valid={reg_err2.is_valid}, errors={reg_err2.errors}")
+
+    reg_err3 = parse_line("        RMO     Q, X", line_num=25)
+    assert_test(not reg_err3.is_valid and any("register" in e.lower() for e in reg_err3.errors),
+                "Rejected invalid first register for RMO (Q, X)",
+                f"is_valid={reg_err3.is_valid}, errors={reg_err3.errors}")
+
+    reg_err4 = parse_line("        TIXR    Q", line_num=26)
+    assert_test(not reg_err4.is_valid and any("register" in e.lower() for e in reg_err4.errors),
+                "Rejected invalid single register for TIXR (Q)",
+                f"is_valid={reg_err4.is_valid}, errors={reg_err4.errors}")
+
+    # Format 2 Shift Count Boundary Tests (TDD)
+    shift_valid1 = parse_line("        SHIFTL  A, 1", line_num=27)
+    assert_test(shift_valid1.is_valid and shift_valid1.operand == "A,1",
+                "SHIFTL A, 1 is valid (lower boundary: 1)",
+                f"is_valid={shift_valid1.is_valid}, errors={shift_valid1.errors}")
+
+    shift_valid2 = parse_line("        SHIFTL  A, 16", line_num=28)
+    assert_test(shift_valid2.is_valid and shift_valid2.operand == "A,16",
+                "SHIFTL A, 16 is valid (upper boundary: 16)",
+                f"is_valid={shift_valid2.is_valid}, errors={shift_valid2.errors}")
+
+    shift_err1 = parse_line("        SHIFTL  A, 0", line_num=29)
+    assert_test(not shift_err1.is_valid and any("count" in e.lower() for e in shift_err1.errors),
+                "Rejected SHIFTL with count 0 (below boundary: 1..16)",
+                f"is_valid={shift_err1.is_valid}, errors={shift_err1.errors}")
+
+    shift_err2 = parse_line("        SHIFTR  T, 17", line_num=30)
+    assert_test(not shift_err2.is_valid and any("count" in e.lower() for e in shift_err2.errors),
+                "Rejected SHIFTR with count 17 (above boundary: 1..16)",
+                f"is_valid={shift_err2.is_valid}, errors={shift_err2.errors}")
+
+    # Format 2 SVC Boundary Tests (TDD)
+    svc_valid1 = parse_line("        SVC     0", line_num=31)
+    assert_test(svc_valid1.is_valid and svc_valid1.operand == "0",
+                "SVC 0 is valid (lower boundary: 0)",
+                f"is_valid={svc_valid1.is_valid}, errors={svc_valid1.errors}")
+
+    svc_valid2 = parse_line("        SVC     15", line_num=32)
+    assert_test(svc_valid2.is_valid and svc_valid2.operand == "15",
+                "SVC 15 is valid (upper boundary: 15)",
+                f"is_valid={svc_valid2.is_valid}, errors={svc_valid2.errors}")
+
+    svc_err = parse_line("        SVC     16", line_num=33)
+    assert_test(not svc_err.is_valid and any("range" in e.lower() or "0..15" in e.lower() or "0 and 15" in e.lower() for e in svc_err.errors),
+                "Rejected SVC with code 16 (above boundary: 0..15)",
+                f"is_valid={svc_err.is_valid}, errors={svc_err.errors}")
+
     # -------------------------------------------------------------
     # 7. Complete Program Parsing Test
     # -------------------------------------------------------------

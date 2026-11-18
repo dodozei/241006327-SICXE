@@ -197,6 +197,68 @@ def _analyze_addressing(operand: Optional[str], inst_size: Optional[int] = None)
     return addressing_mode, has_index, is_literal, errors
 
 
+def _validate_format2_operands(base_mnemonic: str, expected_op: str, operand: str) -> List[str]:
+    """
+    Validates Format 2 instruction operands against REGTAB based on OPTAB operand schema.
+
+    Args:
+        base_mnemonic: The uppercase instruction mnemonic (e.g. 'CLEAR', 'COMPR').
+        expected_op: The expected operand descriptor from OPTAB (e.g. 'r', 'r,r', 'n').
+        operand: The normalized operand string from the source line.
+
+    Returns:
+        List of error strings, empty if all operands are valid.
+    """
+    errors = []
+    clean_op = operand.strip()
+
+    if expected_op == "r":
+        # Single register expected (e.g. CLEAR, TIXR)
+        if "," in clean_op:
+            errors.append(
+                f"Instruction '{base_mnemonic}' expects a single register, but found multiple: '{operand}'."
+            )
+        else:
+            reg = clean_op.upper()
+            if reg not in REGTAB:
+                errors.append(f"Invalid register '{clean_op}' for instruction '{base_mnemonic}'.")
+
+    elif expected_op in ("r,r", "rr"):
+        # Two registers expected (e.g. ADDR, COMPR, DIVR, MULR, RMO, SUBR)
+        parts = [p.strip() for p in clean_op.split(",") if p.strip()]
+        if len(parts) != 2:
+            errors.append(
+                f"Instruction '{base_mnemonic}' expects 2 register operands (r1, r2), but found: '{operand}'."
+            )
+        else:
+            r1, r2 = parts[0], parts[1]
+            if r1.upper() not in REGTAB:
+                errors.append(f"Invalid register '{r1}' for instruction '{base_mnemonic}'.")
+            if r2.upper() not in REGTAB:
+                errors.append(f"Invalid register '{r2}' for instruction '{base_mnemonic}'.")
+
+    elif expected_op in ("r,n", "rn"):
+        # Register and numeric shift count (e.g. SHIFTL, SHIFTR)
+        parts = [p.strip() for p in clean_op.split(",") if p.strip()]
+        if len(parts) != 2:
+            errors.append(
+                f"Instruction '{base_mnemonic}' expects register and shift count (r, n), but found: '{operand}'."
+            )
+        else:
+            r1, n = parts[0], parts[1]
+            if r1.upper() not in REGTAB:
+                errors.append(f"Invalid register '{r1}' for instruction '{base_mnemonic}'.")
+            if not n.isdigit():
+                errors.append(f"Invalid shift count '{n}' for instruction '{base_mnemonic}'. Expected integer.")
+
+    elif expected_op == "n":
+        # Numeric operand (e.g. SVC)
+        if not clean_op.isdigit():
+            errors.append(f"Instruction '{base_mnemonic}' expects a numeric operand, but found: '{operand}'.")
+
+    return errors
+
+
 def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
     """
     Parses a single line of SIC/XE source code into a structured ParsedLine.
@@ -332,12 +394,19 @@ def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
 
     # 9. Verify operand presence against table expectations
     if is_instruction and base_mnemonic in OPTAB:
-        expected_op = OPTAB[base_mnemonic].get("operand")
+        inst_info = OPTAB[base_mnemonic]
+        expected_op = inst_info.get("operand")
+        inst_size = inst_info.get("size")
+
         # RSUB has expected operand of None
         if expected_op is None and operand is not None:
             errors.append(f"Instruction '{base_mnemonic}' does not take an operand, but found '{operand}'.")
         elif expected_op is not None and operand is None:
             errors.append(f"Instruction '{base_mnemonic}' requires an operand, but none was provided.")
+        elif inst_size == 2 and operand is not None and expected_op is not None:
+            # Validate Format 2 operands against REGTAB
+            f2_errors = _validate_format2_operands(base_mnemonic, expected_op, operand)
+            errors.extend(f2_errors)
 
     elif is_directive_flag and base_mnemonic:
         dir_info = get_directive_info(base_mnemonic)
