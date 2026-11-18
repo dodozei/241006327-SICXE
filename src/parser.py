@@ -275,6 +275,60 @@ def _validate_format2_operands(base_mnemonic: str, expected_op: str, operand: st
     return errors
 
 
+def _validate_byte_operand(operand: str) -> List[str]:
+    """
+    Validates a BYTE directive operand.
+
+    Supported forms:
+    - C'...' : Character constant (any characters, preserves spaces).
+    - X'...' : Hexadecimal constant (must contain an even number of valid hex digits).
+
+    Rejects unsupported prefixes (e.g. Z'...') and malformed constants.
+    """
+    errors = []
+    trimmed = operand.strip()
+
+    # If quotes are unbalanced, _analyze_addressing already flagged an unclosed quote error
+    if trimmed.count("'") % 2 != 0:
+        return errors
+
+    # Check for prefix'content' structure
+    match = re.fullmatch(r"([A-Za-z])'(.*)'", trimmed)
+    if not match:
+        errors.append(
+            f"Invalid BYTE constant format: '{operand}'. Expected C'...' or X'...'."
+        )
+        return errors
+
+    prefix = match.group(1).upper()
+    content = match.group(2)
+
+    if prefix not in ("C", "X"):
+        errors.append(
+            f"Unsupported constant type '{match.group(1)}' in BYTE operand '{operand}'. "
+            "Supported types are C (character) or X (hexadecimal)."
+        )
+        return errors
+
+    if prefix == "X":
+        if len(content) == 0:
+            errors.append(f"Invalid BYTE hexadecimal constant '{operand}': content cannot be empty.")
+        elif len(content) % 2 != 0:
+            errors.append(
+                f"Invalid BYTE hexadecimal constant '{operand}': must contain an even number of hex digits (found {len(content)})."
+            )
+        elif not re.fullmatch(r"[0-9A-Fa-f]+", content):
+            errors.append(
+                f"Invalid BYTE hexadecimal constant '{operand}': contains invalid hexadecimal character(s)."
+            )
+
+    elif prefix == "C":
+        if len(content) == 0:
+            errors.append(f"Invalid BYTE character constant '{operand}': content cannot be empty.")
+
+    return errors
+
+
 def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
     """
     Parses a single line of SIC/XE source code into a structured ParsedLine.
@@ -433,6 +487,9 @@ def parse_line(raw_line: str, line_num: int = 1) -> ParsedLine:
             elif has_op and operand is None and base_mnemonic != "END":
                 # END directive can optionally have no operand
                 errors.append(f"Directive '{base_mnemonic}' requires an operand.")
+            elif base_mnemonic == "BYTE" and operand is not None:
+                byte_errors = _validate_byte_operand(operand)
+                errors.extend(byte_errors)
 
     return ParsedLine(
         line_num=line_num,

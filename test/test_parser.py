@@ -254,6 +254,57 @@ def run_tests():
                 f"is_valid={svc_err.is_valid}, errors={svc_err.errors}")
 
     # -------------------------------------------------------------
+    # BYTE Constant Validation Tests (TDD)
+    # -------------------------------------------------------------
+    print("\n--- BYTE Constant Validation Tests ---")
+    # Valid BYTE operands
+    byte_valid1 = parse_line("EOF     BYTE    C'EOF'", line_num=34)
+    assert_test(byte_valid1.is_valid and byte_valid1.operand == "C'EOF'",
+                "Valid BYTE character constant (C'EOF')",
+                f"is_valid={byte_valid1.is_valid}, errors={byte_valid1.errors}")
+
+    byte_valid2 = parse_line("MSG     BYTE    C'HELLO WORLD'", line_num=35)
+    assert_test(byte_valid2.is_valid and byte_valid2.operand == "C'HELLO WORLD'",
+                "Valid BYTE character constant with spaces (C'HELLO WORLD')",
+                f"is_valid={byte_valid2.is_valid}, errors={byte_valid2.errors}")
+
+    byte_valid3 = parse_line("HEX1    BYTE    X'F1'", line_num=36)
+    assert_test(byte_valid3.is_valid and byte_valid3.operand == "X'F1'",
+                "Valid BYTE hexadecimal constant 1 byte (X'F1')",
+                f"is_valid={byte_valid3.is_valid}, errors={byte_valid3.errors}")
+
+    byte_valid4 = parse_line("HEX2    BYTE    X'F1A0'", line_num=37)
+    assert_test(byte_valid4.is_valid and byte_valid4.operand == "X'F1A0'",
+                "Valid BYTE hexadecimal constant 2 bytes (X'F1A0')",
+                f"is_valid={byte_valid4.is_valid}, errors={byte_valid4.errors}")
+
+    # Invalid BYTE operands
+    byte_err_odd = parse_line("BAD1    BYTE    X'F'", line_num=38)
+    assert_test(not byte_err_odd.is_valid and any("even" in e.lower() or "odd" in e.lower() or "length" in e.lower() or "digit" in e.lower() for e in byte_err_odd.errors),
+                "Rejected BYTE with odd number of hex digits (X'F')",
+                f"is_valid={byte_err_odd.is_valid}, errors={byte_err_odd.errors}")
+
+    byte_err_char = parse_line("BAD2    BYTE    X'G1'", line_num=39)
+    assert_test(not byte_err_char.is_valid and any("hex" in e.lower() or "invalid" in e.lower() or "character" in e.lower() for e in byte_err_char.errors),
+                "Rejected BYTE with invalid hex character (X'G1')",
+                f"is_valid={byte_err_char.is_valid}, errors={byte_err_char.errors}")
+
+    byte_err_quote_c = parse_line("BAD3    BYTE    C'EOF", line_num=40)
+    assert_test(not byte_err_quote_c.is_valid and any("quote" in e.lower() for e in byte_err_quote_c.errors),
+                "Rejected BYTE with missing closing quote (C'EOF)",
+                f"is_valid={byte_err_quote_c.is_valid}, errors={byte_err_quote_c.errors}")
+
+    byte_err_quote_x = parse_line("BAD4    BYTE    X'F1", line_num=41)
+    assert_test(not byte_err_quote_x.is_valid and any("quote" in e.lower() for e in byte_err_quote_x.errors),
+                "Rejected BYTE with missing closing quote (X'F1)",
+                f"is_valid={byte_err_quote_x.is_valid}, errors={byte_err_quote_x.errors}")
+
+    byte_err_type = parse_line("BAD5    BYTE    Z'F1'", line_num=42)
+    assert_test(not byte_err_type.is_valid and any("type" in e.lower() or "unsupported" in e.lower() or "prefix" in e.lower() or "c or x" in e.lower() or "constant" in e.lower() for e in byte_err_type.errors),
+                "Rejected BYTE with unsupported constant type (Z'F1')",
+                f"is_valid={byte_err_type.is_valid}, errors={byte_err_type.errors}")
+
+    # -------------------------------------------------------------
     # 7. Complete Program Parsing Test
     # -------------------------------------------------------------
     print("\n--- Test Group 7: Full Program Parsing ---")
