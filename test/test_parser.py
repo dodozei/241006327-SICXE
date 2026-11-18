@@ -305,6 +305,57 @@ def run_tests():
                 f"is_valid={byte_err_type.is_valid}, errors={byte_err_type.errors}")
 
     # -------------------------------------------------------------
+    # Label Identifier Validation Tests (TDD)
+    # -------------------------------------------------------------
+    print("\n--- Label Identifier Validation Tests ---")
+    # Valid labels
+    lbl_valid1 = parse_line("LOOP    LDA     FIVE", line_num=43)
+    assert_test(lbl_valid1.is_valid and lbl_valid1.label == "LOOP",
+                "Valid label (LOOP)",
+                f"is_valid={lbl_valid1.is_valid}, errors={lbl_valid1.errors}")
+
+    lbl_valid2 = parse_line("LOOP1   J       LOOP", line_num=44)
+    assert_test(lbl_valid2.is_valid and lbl_valid2.label == "LOOP1",
+                "Valid label with alphanumeric suffix (LOOP1)",
+                f"is_valid={lbl_valid2.is_valid}, errors={lbl_valid2.errors}")
+
+    lbl_valid3 = parse_line("LoopA   STL     RETADR", line_num=45)
+    assert_test(lbl_valid3.is_valid and lbl_valid3.label == "LoopA",
+                "Valid mixed-case label (LoopA)",
+                f"is_valid={lbl_valid3.is_valid}, errors={lbl_valid3.errors}")
+
+    lbl_valid4 = parse_line("BUFFER  RESB    4096", line_num=46)
+    assert_test(lbl_valid4.is_valid and lbl_valid4.label == "BUFFER",
+                "Valid standard label (BUFFER)",
+                f"is_valid={lbl_valid4.is_valid}, errors={lbl_valid4.errors}")
+
+    # Invalid labels
+    lbl_err_digit = parse_line("1LOOP   LDA     FIVE", line_num=47)
+    assert_test(not lbl_err_digit.is_valid and any("label" in e.lower() for e in lbl_err_digit.errors),
+                "Rejected label starting with digit (1LOOP)",
+                f"is_valid={lbl_err_digit.is_valid}, errors={lbl_err_digit.errors}")
+
+    lbl_err_special = parse_line("LOOP+1  LDA     FIVE", line_num=48)
+    assert_test(not lbl_err_special.is_valid and any("label" in e.lower() for e in lbl_err_special.errors),
+                "Rejected label with special character (LOOP+1)",
+                f"is_valid={lbl_err_special.is_valid}, errors={lbl_err_special.errors}")
+
+    lbl_err_comma = parse_line("BUFFER,X LDA    FIVE", line_num=49)
+    assert_test(not lbl_err_comma.is_valid and any("label" in e.lower() for e in lbl_err_comma.errors),
+                "Rejected label with comma (BUFFER,X)",
+                f"is_valid={lbl_err_comma.is_valid}, errors={lbl_err_comma.errors}")
+
+    lbl_err_dir = parse_line("START   START   1000", line_num=50)
+    assert_test(not lbl_err_dir.is_valid and any("label" in e.lower() for e in lbl_err_dir.errors),
+                "Rejected directive name used as label (START)",
+                f"is_valid={lbl_err_dir.is_valid}, errors={lbl_err_dir.errors}")
+
+    lbl_err_inst = parse_line("LDA     LDA     FIVE", line_num=51)
+    assert_test(not lbl_err_inst.is_valid and any("label" in e.lower() for e in lbl_err_inst.errors),
+                "Rejected instruction mnemonic used as label (LDA)",
+                f"is_valid={lbl_err_inst.is_valid}, errors={lbl_err_inst.errors}")
+
+    # -------------------------------------------------------------
     # 7. Complete Program Parsing Test
     # -------------------------------------------------------------
     print("\n--- Test Group 7: Full Program Parsing ---")
