@@ -34,4 +34,13 @@ OPTAB = {
 
     "RSUB": {"opcode": "4C", "size": 3, "operand": None},
     "CLEAR": {"opcode": "B4", "size": 2, "operand": "r"},
+
+    # Format 2 Instructions
+    "ADDR":  {"opcode": "90", "size": 2, "operand": "r,r"},
+    "COMPR": {"opcode": "A0", "size": 2, "operand": "r,r"},
+    "DIVR":  {"opcode": "9C", "size": 2, "operand": "r,r"},
+    "MULR":  {"opcode": "98", "size": 2, "operand": "r,r"},
+    "RMO":   {"opcode": "AC", "size": 2, "operand": "r,r"},
+    "SUBR":  {"opcode": "94", "size": 2, "operand": "r,r"},
+    "TIXR":  {"opcode": "B8", "size": 2, "operand": "r"},
 }
