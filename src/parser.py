@@ -248,13 +248,29 @@ def _validate_format2_operands(base_mnemonic: str, expected_op: str, operand: st
             r1, n = parts[0], parts[1]
             if r1.upper() not in REGTAB:
                 errors.append(f"Invalid register '{r1}' for instruction '{base_mnemonic}'.")
-            if not n.isdigit():
-                errors.append(f"Invalid shift count '{n}' for instruction '{base_mnemonic}'. Expected integer.")
+            try:
+                shift_count = int(n)
+                if shift_count < 1 or shift_count > 16:
+                    errors.append(
+                        f"Invalid shift count '{n}' for instruction '{base_mnemonic}'. Permitted range: 1 through 16."
+                    )
+            except ValueError:
+                errors.append(
+                    f"Invalid shift count '{n}' for instruction '{base_mnemonic}'. Expected integer in range 1 through 16."
+                )
 
     elif expected_op == "n":
         # Numeric operand (e.g. SVC)
-        if not clean_op.isdigit():
-            errors.append(f"Instruction '{base_mnemonic}' expects a numeric operand, but found: '{operand}'.")
+        try:
+            svc_code = int(clean_op)
+            if svc_code < 0 or svc_code > 15:
+                errors.append(
+                    f"Invalid SVC code '{clean_op}' for instruction '{base_mnemonic}'. Permitted range: 0 through 15."
+                )
+        except ValueError:
+            errors.append(
+                f"Invalid operand '{clean_op}' for instruction '{base_mnemonic}'. Expected integer in range 0 through 15."
+            )
 
     return errors
 
