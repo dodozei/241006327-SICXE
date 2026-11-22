@@ -179,52 +179,41 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
         if line.is_instruction:
             record_locctr = locctr
 
-            # Record label into SYMTAB if present
-            if line.label:
-                try:
-                    symtab.insert(line.label, record_locctr, line.line_num)
-                except DuplicateSymbolError as e:
-                    errors.append(str(e))
-
+            # Keep one intermediate record per instruction line, including invalid instructions
             intermediate_records.append(
                 IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
             )
 
-            # Determine instruction size
-            if line.is_extended:
-                if line.base_mnemonic in OPTAB:
-                    inst_size = 4
-                else:
-                    errors.append(
-                        f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
-                    )
-                    inst_size = 0
-            elif line.base_mnemonic in OPTAB:
-                inst_size = OPTAB[line.base_mnemonic]["size"]
-            else:
-                errors.append(
-                    f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
-                )
-                inst_size = 0
+            # Only process instruction if line.is_valid is True
+            if line.is_valid:
+                # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+                inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
 
-            # Advance LOCCTR only when the overflow check passes
-            if inst_size > 0:
+                # 2. Check for address overflow; report error and skip label insertion / LOCCTR advancement
                 if record_locctr + inst_size > MAX_LOCCTR:
                     errors.append(
                         f"Address overflow on line {line.line_num}: "
                         f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
                     )
                 else:
+                    # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+
                     locctr += inst_size
 
         elif not line.is_directive:
-            # Neither a directive nor a recognized instruction
+            # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
             intermediate_records.append(
                 IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
             )
-            errors.append(
-                f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
-            )
+            if not line.errors:
+                errors.append(
+                    f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+                )
 
     # Calculate program length
     program_length = locctr - start_address
