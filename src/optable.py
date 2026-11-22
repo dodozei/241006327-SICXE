@@ -32,6 +32,18 @@ OPTAB = {
     "TIX": {"opcode": "2C", "size": 3, "operand": "m"},
     "WD": {"opcode": "DC", "size": 3, "operand": "m"},
 
+    # Additional Format 3/4 Instructions (Floating Point & System)
+    "ADDF":  {"opcode": "58", "size": 3, "operand": "m"},
+    "COMPF": {"opcode": "88", "size": 3, "operand": "m"},
+    "DIVF":  {"opcode": "64", "size": 3, "operand": "m"},
+    "LDF":   {"opcode": "70", "size": 3, "operand": "m"},
+    "MULF":  {"opcode": "60", "size": 3, "operand": "m"},
+    "STF":   {"opcode": "80", "size": 3, "operand": "m"},
+    "SUBF":  {"opcode": "5C", "size": 3, "operand": "m"},
+    "LPS":   {"opcode": "D0", "size": 3, "operand": "m"},
+    "STI":   {"opcode": "D4", "size": 3, "operand": "m"},
+    "SSK":   {"opcode": "EC", "size": 3, "operand": "m"},
+
     "RSUB": {"opcode": "4C", "size": 3, "operand": None},
     "CLEAR": {"opcode": "B4", "size": 2, "operand": "r"},
 
