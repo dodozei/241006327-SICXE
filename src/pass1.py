@@ -17,6 +17,7 @@ Key Responsibilities in Stage 1:
 - Skips comments and empty lines.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
 
@@ -34,6 +35,8 @@ except ImportError:
 
 MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
 MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+WORD_MIN = -8_388_608   # Minimum 24-bit signed integer value (-2^23)
+WORD_MAX = 8_388_607    # Maximum 24-bit signed integer value (2^23 - 1)
 
 
 @dataclass
@@ -128,36 +131,43 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
                 continue
 
             has_start_directive = True
-            program_name = line.label
+            start_valid = line.is_valid
+            start_addr_val = 0
 
             if line.operand:
                 try:
-                    start_address = int(line.operand.strip(), 16)
-                    if start_address > MAX_ADDR or start_address < 0:
+                    parsed_addr = int(line.operand.strip(), 16)
+                    if parsed_addr > MAX_ADDR or parsed_addr < 0:
                         errors.append(
-                            f"Starting address 0x{start_address:X} on line {line.line_num} "
+                            f"Starting address 0x{parsed_addr:X} on line {line.line_num} "
                             f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
                         )
-                        start_address = 0
-                        locctr = 0
+                        start_valid = False
                     else:
-                        locctr = start_address
+                        start_addr_val = parsed_addr
                 except ValueError:
                     errors.append(
                         f"Invalid starting address '{line.operand}' on line {line.line_num}."
                     )
-                    start_address = 0
-                    locctr = 0
+                    start_valid = False
             else:
+                start_addr_val = 0
+
+            if start_valid:
+                start_address = start_addr_val
+                locctr = start_address
+                program_name = line.label
+
+                # Insert program label into SYMTAB at starting address
+                if line.label:
+                    try:
+                        symtab.insert(line.label, locctr, line.line_num)
+                    except DuplicateSymbolError as e:
+                        errors.append(str(e))
+            else:
+                # Invalid START: do not establish invalid start address, do not insert label into SYMTAB
                 start_address = 0
                 locctr = 0
-
-            # Insert program label into SYMTAB at starting address
-            if line.label:
-                try:
-                    symtab.insert(line.label, locctr, line.line_num)
-                except DuplicateSymbolError as e:
-                    errors.append(str(e))
 
             intermediate_records.append(
                 IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
@@ -175,7 +185,134 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
             )
             continue
 
-        # 4. Handle Instructions
+        # 4. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+        if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
+            record_locctr = locctr
+            intermediate_records.append(
+                IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+            )
+
+            if line.is_valid:
+                size: Optional[int] = None
+
+                if line.base_mnemonic == "BYTE":
+                    # BYTE: C'...' or X'...'; relies on parser validation
+                    if line.operand:
+                        match = re.fullmatch(r"([CcXx])'(.*)'", line.operand.strip())
+                        if match:
+                            prefix = match.group(1).upper()
+                            content = match.group(2)
+                            if prefix == "C":
+                                if not content.isascii():
+                                    errors.append(
+                                        f"Invalid BYTE character constant '{line.operand}' on line {line.line_num}: "
+                                        "contains non-ASCII character(s)."
+                                    )
+                                else:
+                                    size = len(content)
+                            elif prefix == "X":
+                                size = len(content) // 2
+                        else:
+                            errors.append(
+                                f"Invalid BYTE constant format '{line.operand}' on line {line.line_num}."
+                            )
+                    else:
+                        errors.append(f"Missing operand for BYTE directive on line {line.line_num}.")
+
+                elif line.base_mnemonic == "WORD":
+                    # WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
+                    if line.operand is None:
+                        errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
+                    else:
+                        op_str = line.operand.strip()
+                        if not re.fullmatch(r"[+-]?\d+", op_str):
+                            errors.append(
+                                f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                            )
+                        else:
+                            try:
+                                val = int(op_str, 10)
+                                if WORD_MIN <= val <= WORD_MAX:
+                                    size = 3
+                                else:
+                                    errors.append(
+                                        f"WORD value {val} on line {line.line_num} out of valid range "
+                                        f"({WORD_MIN} through {WORD_MAX})."
+                                    )
+                            except ValueError:
+                                errors.append(
+                                    f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                                )
+
+                elif line.base_mnemonic == "RESB":
+                    # RESB: reserves specified bytes; non-negative decimal integers only
+                    if line.operand is None:
+                        errors.append(f"Missing operand for RESB directive on line {line.line_num}.")
+                    else:
+                        op_str = line.operand.strip()
+                        if not re.fullmatch(r"\+?\d+", op_str):
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}. "
+                                "Expected non-negative decimal integer."
+                            )
+                        else:
+                            try:
+                                count = int(op_str, 10)
+                                if count < 0:
+                                    errors.append(
+                                        f"Invalid RESB count {count} on line {line.line_num}. Count must be non-negative."
+                                    )
+                                else:
+                                    size = count
+                            except ValueError:
+                                errors.append(
+                                    f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}."
+                                )
+
+                elif line.base_mnemonic == "RESW":
+                    # RESW: reserves specified words (each 3 bytes); non-negative decimal integers only
+                    if line.operand is None:
+                        errors.append(f"Missing operand for RESW directive on line {line.line_num}.")
+                    else:
+                        op_str = line.operand.strip()
+                        if not re.fullmatch(r"\+?\d+", op_str):
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}. "
+                                "Expected non-negative decimal integer."
+                            )
+                        else:
+                            try:
+                                count = int(op_str, 10)
+                                if count < 0:
+                                    errors.append(
+                                        f"Invalid RESW count {count} on line {line.line_num}. Count must be non-negative."
+                                    )
+                                else:
+                                    size = count * 3
+                            except ValueError:
+                                errors.append(
+                                    f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}."
+                                )
+
+                # If size calculation succeeded:
+                if size is not None:
+                    if record_locctr + size > MAX_LOCCTR:
+                        errors.append(
+                            f"Address overflow on line {line.line_num}: "
+                            f"Directive {line.base_mnemonic} of size {size} at 0x{record_locctr:05X} "
+                            f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                        )
+                    else:
+                        if line.label:
+                            try:
+                                symtab.insert(line.label, record_locctr, line.line_num)
+                            except DuplicateSymbolError as e:
+                                errors.append(str(e))
+                        locctr += size
+
+            continue
+
+        # 5. Handle Instructions
         if line.is_instruction:
             record_locctr = locctr
 
