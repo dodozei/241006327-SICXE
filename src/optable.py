@@ -43,7 +43,13 @@ OPTAB = {
     "LPS":   {"opcode": "D0", "size": 3, "operand": "m"},
     "STI":   {"opcode": "D4", "size": 3, "operand": "m"},
     "SSK":   {"opcode": "EC", "size": 3, "operand": "m"},
-
+    # Format 1 Instructions
+    "FIX":   {"opcode": "C4", "size": 1, "operand": None},
+    "FLOAT": {"opcode": "C0", "size": 1, "operand": None},
+    "HIO":   {"opcode": "F4", "size": 1, "operand": None},
+    "NORM":  {"opcode": "C8", "size": 1, "operand": None},
+    "SIO":   {"opcode": "F0", "size": 1, "operand": None},
+    "TIO":   {"opcode": "F8", "size": 1, "operand": None},
     "RSUB": {"opcode": "4C", "size": 3, "operand": None},
     "CLEAR": {"opcode": "B4", "size": 2, "operand": "r"},
 
