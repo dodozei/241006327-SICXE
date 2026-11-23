@@ -25,12 +25,12 @@ try:
     from src.parser import ParsedLine
     from src.optable import OPTAB
     from src.symtab import SymbolTable, DuplicateSymbolError
-    from src.littab import LiteralTable
+    from src.littab import LiteralTable, LiteralEntry
 except ImportError:
     from parser import ParsedLine
     from optable import OPTAB
     from symtab import SymbolTable, DuplicateSymbolError
-    from littab import LiteralTable
+    from littab import LiteralTable, LiteralEntry
 
 
 MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
@@ -42,11 +42,17 @@ WORD_MAX = 8_388_607    # Maximum 24-bit signed integer value (2^23 - 1)
 @dataclass
 class IntermediateRecord:
     """
-    Represents an annotated source line with its assigned memory address (LOCCTR).
+    Represents an annotated source line or generated literal with its assigned memory address (LOCCTR).
     """
     line_num: int
     locctr: int
-    parsed_line: ParsedLine
+    parsed_line: Optional[ParsedLine] = None
+    literal_entry: Optional[LiteralEntry] = None
+
+    @property
+    def is_literal(self) -> bool:
+        """Returns True if this record represents a generated literal constant."""
+        return self.literal_entry is not None
 
     def get_hex_locctr(self, width: int = 5) -> str:
         """Returns the assigned address formatted as an uppercase hexadecimal string."""
@@ -54,13 +60,22 @@ class IntermediateRecord:
 
     def to_dict(self) -> Dict[str, Any]:
         """Convenience dictionary representation for debugging."""
+        if self.is_literal:
+            return {
+                "line_num": self.line_num,
+                "locctr": self.locctr,
+                "hex_locctr": self.get_hex_locctr(),
+                "label": "*",
+                "operation": self.literal_entry.name,
+                "operand": None,
+            }
         return {
             "line_num": self.line_num,
             "locctr": self.locctr,
             "hex_locctr": self.get_hex_locctr(),
-            "label": self.parsed_line.label,
-            "operation": self.parsed_line.operation,
-            "operand": self.parsed_line.operand,
+            "label": self.parsed_line.label if self.parsed_line else None,
+            "operation": self.parsed_line.operation if self.parsed_line else None,
+            "operand": self.parsed_line.operand if self.parsed_line else None,
         }
 
 
