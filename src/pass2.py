@@ -17,6 +17,7 @@ Key Responsibilities in Stage 1:
 """
 
 from dataclasses import dataclass, field
+import re
 from typing import Optional, List, Dict, Any
 
 try:
@@ -194,6 +195,161 @@ def _encode_format2(
         return None
 
 
+def _encode_format3_4(
+    line: Any,
+    rec: IntermediateRecord,
+    optab_info: Dict[str, Any],
+    symtab: Any,
+    littab: Any,
+    base_address: Optional[int],
+    errors: List[str],
+) -> Optional[str]:
+    """
+    Encodes a Format 3 (3-byte) or Format 4 (4-byte) instruction.
+
+    Bit layout:
+        Format 3 (24 bits): [op: 6] [n: 1] [i: 1] [x: 1] [b: 1] [p: 1] [e: 1=0] [disp: 12]
+        Format 4 (32 bits): [op: 6] [n: 1] [i: 1] [x: 1] [b: 1=0] [p: 1=0] [e: 1=1] [addr: 20]
+    """
+    mnemonic = line.base_mnemonic.upper() if line.base_mnemonic else ""
+    opcode_int = int(optab_info["opcode"], 16) & 0xFC
+
+    # 1. RSUB special case (no operand)
+    if mnemonic == "RSUB" and line.operand is None:
+        first_byte = opcode_int | 0x03
+        return f"{first_byte:02X}0000"
+
+    # 2. Determine n and i flags based on addressing mode
+    addr_mode = line.addressing_mode
+    if addr_mode == "IMMEDIATE":
+        n, i = 0, 1
+    elif addr_mode == "INDIRECT":
+        n, i = 1, 0
+    else:  # SIMPLE, INDEXED, or default
+        n, i = 1, 1
+
+    first_byte = opcode_int | (n << 1) | i
+
+    # 3. Determine x flag (indexed addressing)
+    x = 1 if line.has_index else 0
+    if x == 1 and (n == 0 or i == 0):
+        errors.append(
+            f"Indexed addressing cannot be used with immediate or indirect addressing on line {rec.line_num}."
+        )
+        return None
+
+    # 4. Determine Format 4 vs Format 3
+    is_format4 = line.is_extended or optab_info.get("size") == 4
+    e = 1 if is_format4 else 0
+
+    # 5. Resolve operand target address or immediate numeric value
+    if line.operand is None:
+        errors.append(f"Instruction '{line.operation}' on line {rec.line_num} requires an operand.")
+        return None
+
+    op_str = line.operand.strip()
+    is_numeric_constant = False
+    numeric_val = 0
+    target_address = 0
+
+    if line.is_literal:
+        lit_entry = littab.get(op_str)
+        if lit_entry is None or lit_entry.address is None:
+            errors.append(f"Literal '{op_str}' on line {rec.line_num} was not allocated.")
+            return None
+        target_address = lit_entry.address
+    else:
+        clean_op = op_str
+        if addr_mode == "IMMEDIATE" and clean_op.startswith("#"):
+            clean_op = clean_op[1:].strip()
+        elif addr_mode == "INDIRECT" and clean_op.startswith("@"):
+            clean_op = clean_op[1:].strip()
+
+        if x == 1:
+            clean_op = re.sub(r",\s*[Xx]$", "", clean_op).strip()
+
+        if addr_mode == "IMMEDIATE" and re.fullmatch(r"[+-]?\d+", clean_op):
+            is_numeric_constant = True
+            numeric_val = int(clean_op, 10)
+        else:
+            looked_up = symtab.lookup(clean_op)
+            if looked_up is not None:
+                target_address = looked_up
+            elif re.fullmatch(r"\d+", clean_op):
+                target_address = int(clean_op, 10)
+            else:
+                errors.append(f"Undefined symbol '{clean_op}' on line {rec.line_num}.")
+                return None
+
+    # 6. Format 4 Encoding
+    if is_format4:
+        if is_numeric_constant:
+            if not (0 <= numeric_val <= 0xFFFFF):
+                errors.append(
+                    f"Immediate value {numeric_val} on line {rec.line_num} exceeds 20-bit address range."
+                )
+                return None
+            target_addr_field = numeric_val & 0xFFFFF
+        else:
+            if not (0 <= target_address <= 0xFFFFF):
+                errors.append(
+                    f"Target address 0x{target_address:X} on line {rec.line_num} exceeds 20-bit address range."
+                )
+                return None
+            target_addr_field = target_address & 0xFFFFF
+
+        # Flags: x, b=0, p=0, e=1
+        flags_nibble = (x << 3) | 1
+        rest_24 = (flags_nibble << 20) | target_addr_field
+        return f"{first_byte:02X}{rest_24:06X}"
+
+    # 7. Format 3 Encoding
+    if is_numeric_constant:
+        # Direct addressing for numeric immediate constants (b=0, p=0)
+        if 0 <= numeric_val <= 4095 or -2048 <= numeric_val <= 2047:
+            disp = numeric_val & 0x0FFF
+            b, p = 0, 0
+        else:
+            errors.append(
+                f"Immediate value {numeric_val} on line {rec.line_num} cannot fit in 12-bit displacement; "
+                "use extended format (+)."
+            )
+            return None
+    else:
+        # Address calculation:
+        # 1. Try PC-relative: PC = rec.locctr + 3
+        pc = rec.locctr + 3
+        disp_pc = target_address - pc
+
+        if -2048 <= disp_pc <= 2047:
+            p, b = 1, 0
+            disp = disp_pc & 0x0FFF
+        elif base_address is not None:
+            # 2. Try Base-relative
+            disp_b = target_address - base_address
+            if 0 <= disp_b <= 4095:
+                p, b = 0, 1
+                disp = disp_b & 0x0FFF
+            else:
+                errors.append(
+                    f"Relative addressing out of range on line {rec.line_num}: "
+                    f"Target 0x{target_address:05X} (PC disp={disp_pc}, BASE disp={disp_b}); "
+                    "use extended format (+)."
+                )
+                return None
+        else:
+            errors.append(
+                f"Relative addressing out of range on line {rec.line_num}: "
+                f"Target 0x{target_address:05X} (PC disp={disp_pc}) and BASE register is not active; "
+                "use extended format (+) or define BASE."
+            )
+            return None
+
+    flags_nibble = (x << 3) | (b << 2) | (p << 1) | 0
+    rest_16 = (flags_nibble << 12) | disp
+    return f"{first_byte:02X}{rest_16:04X}"
+
+
 def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
     """
     Executes Pass 2 of the SIC/XE assembler on a Pass1Result.
@@ -206,6 +362,7 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
     """
     records: List[Pass2Record] = []
     errors: List[str] = list(pass1_result.errors)
+    base_address: Optional[int] = None
 
     for rec in pass1_result.intermediate_records:
         # Skip generated literal records (handled in later stage)
@@ -220,9 +377,27 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
         if line.is_empty or line.is_comment:
             continue
 
-        # Skip directives that do not generate object code
-        # (START, END, LTORG, BASE, NOBASE, RESB, RESW)
+        # Handle directives
         if line.is_directive:
+            # BASE activates base-relative addressing
+            if line.base_mnemonic == "BASE":
+                if line.operand:
+                    clean_op = line.operand.strip()
+                    val = pass1_result.symtab.lookup(clean_op)
+                    if val is not None:
+                        base_address = val
+                    else:
+                        try:
+                            base_address = (
+                                int(clean_op, 16) if clean_op.startswith("0x") else int(clean_op, 10)
+                            )
+                        except ValueError:
+                            errors.append(
+                                f"Undefined symbol '{clean_op}' for BASE directive on line {rec.line_num}."
+                            )
+            # NOBASE disables base-relative addressing
+            elif line.base_mnemonic == "NOBASE":
+                base_address = None
             continue
 
         # Handle Instructions
@@ -244,11 +419,27 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
             opcode_str = optab_info.get("opcode")
             inst_size = optab_info.get("size")
 
-            if line.is_extended:
-                # Format 4 instruction (deferred to later stage)
-                continue
+            if line.is_extended or inst_size in (3, 4):
+                obj_code = _encode_format3_4(
+                    line=line,
+                    rec=rec,
+                    optab_info=optab_info,
+                    symtab=pass1_result.symtab,
+                    littab=pass1_result.littab,
+                    base_address=base_address,
+                    errors=errors,
+                )
+                if obj_code is not None:
+                    records.append(
+                        Pass2Record(
+                            line_num=rec.line_num,
+                            locctr=rec.locctr,
+                            object_code=obj_code,
+                            intermediate_record=rec,
+                        )
+                    )
 
-            if inst_size == 1:
+            elif inst_size == 1:
                 # Format 1 instruction (1 byte)
                 obj_code = _encode_format1(mnemonic, opcode_str)
                 records.append(
@@ -281,9 +472,6 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
                         )
                     )
 
-            elif inst_size == 3:
-                # Format 3 instruction (deferred to later stage)
-                continue
             else:
                 errors.append(
                     f"Unsupported instruction size {inst_size} for '{mnemonic}' on line {rec.line_num}."
