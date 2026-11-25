@@ -62,6 +62,7 @@ class Pass2Result:
     records: List[Pass2Record] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     pass1_result: Optional[Pass1Result] = None
+    object_program: List[str] = field(default_factory=list)
 
     @property
     def is_success(self) -> bool:
@@ -72,6 +73,10 @@ class Pass2Result:
     def object_codes(self) -> List[str]:
         """Returns the list of generated object code strings in order."""
         return [r.object_code for r in self.records]
+
+    def get_object_program(self, delimiter: str = "\n") -> str:
+        """Returns the object program records joined by the delimiter."""
+        return delimiter.join(self.object_program)
 
 
 def _encode_format1(mnemonic: str, opcode_str: str) -> str:
@@ -350,6 +355,95 @@ def _encode_format3_4(
     return f"{first_byte:02X}{rest_16:04X}"
 
 
+WORD_MIN = -8_388_608
+WORD_MAX = 8_388_607
+
+
+def _encode_byte(operand_str: str, errors: List[str], line_num: int) -> Optional[str]:
+    """
+    Encodes a BYTE directive operand (C'...' or X'...').
+    """
+    clean_op = operand_str.strip()
+    match = re.fullmatch(r"([A-Za-z])'(.*)'", clean_op)
+    if not match:
+        errors.append(f"Malformed BYTE constant '{operand_str}' on line {line_num}.")
+        return None
+
+    prefix = match.group(1).upper()
+    content = match.group(2)
+
+    if prefix == "C":
+        if not content.isascii():
+            errors.append(f"Non-ASCII character in BYTE constant '{operand_str}' on line {line_num}.")
+            return None
+        return "".join(f"{ord(c):02X}" for c in content)
+    elif prefix == "X":
+        if not re.fullmatch(r"[0-9A-Fa-f]*", content) or len(content) % 2 != 0:
+            errors.append(f"Invalid hexadecimal digits in BYTE constant '{operand_str}' on line {line_num}.")
+            return None
+        return content.upper()
+    else:
+        errors.append(f"Unsupported BYTE prefix '{prefix}' in '{operand_str}' on line {line_num}.")
+        return None
+
+
+def _encode_word(operand_str: str, errors: List[str], line_num: int) -> Optional[str]:
+    """
+    Encodes a WORD directive operand as exactly 3 bytes (6 hex digits).
+    Supports two's complement for negative integers.
+    """
+    clean_op = operand_str.strip()
+    if not re.fullmatch(r"[+-]?\d+", clean_op):
+        errors.append(f"Invalid decimal integer '{operand_str}' for WORD directive on line {line_num}.")
+        return None
+
+    try:
+        val = int(clean_op, 10)
+    except ValueError:
+        errors.append(f"Cannot parse WORD integer '{operand_str}' on line {line_num}.")
+        return None
+
+    if not (WORD_MIN <= val <= WORD_MAX):
+        errors.append(
+            f"WORD value {val} on line {line_num} out of valid 24-bit range ({WORD_MIN}..{WORD_MAX})."
+        )
+        return None
+
+    return f"{(val & 0xFFFFFF):06X}"
+
+
+def _encode_literal(literal_name: str, errors: List[str], line_num: int) -> Optional[str]:
+    """
+    Encodes a literal constant from its spelling (e.g. =C'EOF' or =X'05').
+    """
+    if not literal_name.startswith("="):
+        errors.append(f"Invalid literal format '{literal_name}' on line {line_num}.")
+        return None
+
+    body = literal_name[1:].strip()
+    match = re.fullmatch(r"([A-Za-z])'(.*)'", body)
+    if not match:
+        errors.append(f"Malformed literal constant '{literal_name}' on line {line_num}.")
+        return None
+
+    prefix = match.group(1).upper()
+    content = match.group(2)
+
+    if prefix == "C":
+        if not content.isascii():
+            errors.append(f"Non-ASCII character in literal constant '{literal_name}' on line {line_num}.")
+            return None
+        return "".join(f"{ord(c):02X}" for c in content)
+    elif prefix == "X":
+        if not re.fullmatch(r"[0-9A-Fa-f]*", content) or len(content) % 2 != 0:
+            errors.append(f"Invalid hexadecimal literal constant '{literal_name}' on line {line_num}.")
+            return None
+        return content.upper()
+    else:
+        errors.append(f"Unsupported literal prefix '{prefix}' in '{literal_name}' on line {line_num}.")
+        return None
+
+
 def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
     """
     Executes Pass 2 of the SIC/XE assembler on a Pass1Result.
@@ -365,8 +459,19 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
     base_address: Optional[int] = None
 
     for rec in pass1_result.intermediate_records:
-        # Skip generated literal records (handled in later stage)
+        # Handle generated literal records
         if rec.is_literal:
+            if rec.literal_entry:
+                obj_code = _encode_literal(rec.literal_entry.name, errors, rec.line_num)
+                if obj_code is not None:
+                    records.append(
+                        Pass2Record(
+                            line_num=rec.line_num,
+                            locctr=rec.locctr,
+                            object_code=obj_code,
+                            intermediate_record=rec,
+                        )
+                    )
             continue
 
         line = rec.parsed_line
@@ -398,6 +503,32 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
             # NOBASE disables base-relative addressing
             elif line.base_mnemonic == "NOBASE":
                 base_address = None
+            # BYTE generates raw byte constant(s)
+            elif line.base_mnemonic == "BYTE":
+                if line.is_valid and line.operand:
+                    obj_code = _encode_byte(line.operand, errors, rec.line_num)
+                    if obj_code is not None:
+                        records.append(
+                            Pass2Record(
+                                line_num=rec.line_num,
+                                locctr=rec.locctr,
+                                object_code=obj_code,
+                                intermediate_record=rec,
+                            )
+                        )
+            # WORD generates 3-byte integer constant
+            elif line.base_mnemonic == "WORD":
+                if line.is_valid and line.operand:
+                    obj_code = _encode_word(line.operand, errors, rec.line_num)
+                    if obj_code is not None:
+                        records.append(
+                            Pass2Record(
+                                line_num=rec.line_num,
+                                locctr=rec.locctr,
+                                object_code=obj_code,
+                                intermediate_record=rec,
+                            )
+                        )
             continue
 
         # Handle Instructions
@@ -478,8 +609,143 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
                 )
                 continue
 
+    # Generate object program records if there were no errors
+    object_program: List[str] = []
+    if len(errors) == 0:
+        object_program = generate_object_program(pass1_result, records)
+
     return Pass2Result(
         records=records,
         errors=errors,
         pass1_result=pass1_result,
+        object_program=object_program,
     )
+
+
+def generate_object_program(
+    pass1_result: Pass1Result, records: List[Pass2Record]
+) -> List[str]:
+    """
+    Generates the SIC/XE object program records (Header, Text, Modification, End).
+
+    Args:
+        pass1_result: The Pass1Result containing program metadata, start address, length, and SYMTAB.
+        records: List of Pass2Record instances holding generated object code and addresses.
+
+    Returns:
+        List of object program record strings (H, T..., M..., E).
+    """
+    obj_records: List[str] = []
+
+    # 1. Header Record (H)
+    # Col 1: H
+    # Col 2-7: Program name (padded to 6 characters, left-justified)
+    # Col 8-13: Starting address (6 hex digits)
+    # Col 14-19: Program length (6 hex digits)
+    prog_name = pass1_result.program_name if pass1_result.program_name else ""
+    start_addr = pass1_result.start_address
+    prog_len = pass1_result.program_length
+    header = f"H{prog_name:<6.6}{start_addr:06X}{prog_len:06X}"
+    obj_records.append(header)
+
+    # 2. Text Records (T)
+    # Col 1: T
+    # Col 2-7: Starting address for object code in this record (6 hex digits)
+    # Col 8-9: Length of object code in bytes (2 hex digits, max 30 bytes = 0x1E)
+    # Col 10+: Object code
+    # Split records when:
+    #   - Next object code would exceed 30 bytes
+    #   - A memory gap occurs (e.g. from RESB or RESW)
+    current_t_start: Optional[int] = None
+    current_t_bytes = 0
+    current_t_code: List[str] = []
+
+    for r in records:
+        if not r.object_code:
+            continue
+
+        item_locctr = r.locctr
+        item_code = r.object_code
+
+        # Check for memory gap
+        gap = (current_t_start is not None) and (item_locctr != current_t_start + current_t_bytes)
+        if gap:
+            t_line = f"T{current_t_start:06X}{current_t_bytes:02X}{''.join(current_t_code)}"
+            obj_records.append(t_line)
+            current_t_start = None
+            current_t_bytes = 0
+            current_t_code = []
+
+        cur_loc = item_locctr
+        code_slice = item_code
+
+        while code_slice:
+            space_left = 30 - current_t_bytes
+            if space_left == 0:
+                t_line = f"T{current_t_start:06X}{current_t_bytes:02X}{''.join(current_t_code)}"
+                obj_records.append(t_line)
+                current_t_start = None
+                current_t_bytes = 0
+                current_t_code = []
+                space_left = 30
+
+            take_bytes = min(len(code_slice) // 2, space_left)
+            take_hex = code_slice[: take_bytes * 2]
+
+            if current_t_start is None:
+                current_t_start = cur_loc
+
+            current_t_code.append(take_hex)
+            current_t_bytes += take_bytes
+            cur_loc += take_bytes
+            code_slice = code_slice[take_bytes * 2 :]
+
+    if current_t_start is not None and current_t_bytes > 0:
+        t_line = f"T{current_t_start:06X}{current_t_bytes:02X}{''.join(current_t_code)}"
+        obj_records.append(t_line)
+
+    # 3. Modification Records (M)
+    # Generate for symbolic Format 4 instructions requiring relocation
+    # Col 1: M
+    # Col 2-7: Address of 20-bit address field to be modified (instruction LOCCTR + 1)
+    # Col 8-9: Length in half-bytes (05)
+    for r in records:
+        irec = r.intermediate_record
+        if irec and irec.parsed_line:
+            line = irec.parsed_line
+            if line.is_instruction and line.is_extended:
+                is_numeric = False
+                if line.operand:
+                    clean_op = line.operand.strip()
+                    if line.addressing_mode == "IMMEDIATE" and clean_op.startswith("#"):
+                        clean_op = clean_op[1:].strip()
+                    if re.fullmatch(r"[+-]?\d+", clean_op):
+                        is_numeric = True
+
+                if not is_numeric:
+                    mod_line = f"M{r.locctr + 1:06X}05"
+                    obj_records.append(mod_line)
+
+    # 4. End Record (E)
+    # Col 1: E
+    # Col 2-7: Starting execution address (from END operand, or program start address)
+    exec_start = start_addr
+    for irec in pass1_result.intermediate_records:
+        if (
+            irec.parsed_line
+            and irec.parsed_line.is_directive
+            and irec.parsed_line.base_mnemonic == "END"
+        ):
+            if irec.parsed_line.operand:
+                end_sym = irec.parsed_line.operand.strip()
+                looked_up = pass1_result.symtab.lookup(end_sym)
+                if looked_up is not None:
+                    exec_start = looked_up
+                elif re.fullmatch(r"\d+", end_sym):
+                    exec_start = int(end_sym, 10)
+            break
+
+    end_record = f"E{exec_start:06X}"
+    obj_records.append(end_record)
+
+    return obj_records
