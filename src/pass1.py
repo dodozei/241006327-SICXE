@@ -120,6 +120,22 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
     has_start_directive = False
     seen_ordinary_statement = False
 
+    def _allocate_literals(line_num: int) -> None:
+        nonlocal locctr
+        for entry in littab.get_pending():
+            if locctr + entry.length > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line_num}: "
+                    f"Literal '{entry.name}' of size {entry.length} at 0x{locctr:05X} "
+                    f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+                break
+            littab.assign_address(entry.name, locctr)
+            intermediate_records.append(
+                IntermediateRecord(line_num=line_num, locctr=locctr, literal_entry=entry)
+            )
+            locctr += entry.length
+
     for line in parsed_lines:
         # 1. Skip comments and blank lines
         if line.is_empty or line.is_comment:
@@ -198,9 +214,26 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
             intermediate_records.append(
                 IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
             )
+            # Allocate any remaining pending literals at END
+            _allocate_literals(line.line_num)
             continue
 
-        # 4. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+        # 4. Handle LTORG directive
+        if line.is_directive and line.base_mnemonic == "LTORG":
+            intermediate_records.append(
+                IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+            )
+            if line.label:
+                try:
+                    symtab.insert(line.label, locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+
+            # Allocate all pending literals at LTORG
+            _allocate_literals(line.line_num)
+            continue
+
+        # 5. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
         if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
             record_locctr = locctr
             intermediate_records.append(
@@ -327,7 +360,7 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
 
             continue
 
-        # 5. Handle Instructions
+        # 6. Handle Instructions
         if line.is_instruction:
             record_locctr = locctr
 
@@ -341,21 +374,35 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
                 # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
                 inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
 
-                # 2. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+                
+                # 2. Check for address overflow
                 if record_locctr + inst_size > MAX_LOCCTR:
                     errors.append(
                         f"Address overflow on line {line.line_num}: "
                         f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
                     )
                 else:
-                    # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
-                    if line.label:
-                        try:
-                            symtab.insert(line.label, record_locctr, line.line_num)
-                        except DuplicateSymbolError as e:
-                            errors.append(str(e))
+                    # 3. Register literal if the instruction uses one
+                    literal_valid = True
 
-                    locctr += inst_size
+                    if line.is_literal:
+                        try:
+                            littab.add(line.operand)
+                        except ValueError as e:
+                            errors.append(
+                                f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+                            )
+                            literal_valid = False
+
+                    # 4. Insert label and advance LOCCTR
+                    if literal_valid:
+                        if line.label:
+                            try:
+                                symtab.insert(line.label, record_locctr, line.line_num)
+                            except DuplicateSymbolError as e:
+                                errors.append(str(e))
+
+                        locctr += inst_size
 
         elif not line.is_directive:
             # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
