@@ -223,17 +223,27 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
             intermediate_records.append(
                 IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
             )
-            if line.label:
-                try:
-                    symtab.insert(line.label, locctr, line.line_num)
-                except DuplicateSymbolError as e:
-                    errors.append(str(e))
 
-            # Allocate all pending literals at LTORG
-            _allocate_literals(line.line_num)
+            if line.is_valid:
+                if line.label:
+                    try:
+                        symtab.insert(line.label, locctr, line.line_num)
+                    except DuplicateSymbolError as e:
+                        errors.append(str(e))
+
+                # Allocate all pending literals at LTORG
+                _allocate_literals(line.line_num)
+
             continue
 
-        # 5. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+        # 5. Handle Base Register Control Directives: BASE, NOBASE
+        if line.is_directive and line.base_mnemonic in ("BASE", "NOBASE"):
+            intermediate_records.append(
+                IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+            )
+            continue
+
+        # 6. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
         if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
             record_locctr = locctr
             intermediate_records.append(
@@ -360,7 +370,7 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
 
             continue
 
-        # 6. Handle Instructions
+        # 7. Handle Instructions
         if line.is_instruction:
             record_locctr = locctr
 
