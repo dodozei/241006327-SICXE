@@ -638,27 +638,31 @@ def generate_object_program(
     obj_records: List[str] = []
 
     # 1. Header Record (H)
-    # Col 1: H
-    # Col 2-7: Program name (padded to 6 characters, left-justified)
-    # Col 8-13: Starting address (6 hex digits)
-    # Col 14-19: Program length (6 hex digits)
+    # H^PROGRAM^START^LENGTH
     prog_name = pass1_result.program_name if pass1_result.program_name else ""
     start_addr = pass1_result.start_address
     prog_len = pass1_result.program_length
-    header = f"H{prog_name:<6.6}{start_addr:06X}{prog_len:06X}"
+    header = f"H^{prog_name:<6.6}^{start_addr:06X}^{prog_len:06X}"
     obj_records.append(header)
 
     # 2. Text Records (T)
-    # Col 1: T
-    # Col 2-7: Starting address for object code in this record (6 hex digits)
-    # Col 8-9: Length of object code in bytes (2 hex digits, max 30 bytes = 0x1E)
-    # Col 10+: Object code
+    # T^START^BYTE_COUNT^OBJECT_GROUP^OBJECT_GROUP...
     # Split records when:
     #   - Next object code would exceed 30 bytes
     #   - A memory gap occurs (e.g. from RESB or RESW)
     current_t_start: Optional[int] = None
     current_t_bytes = 0
     current_t_code: List[str] = []
+
+    def flush_t_record():
+        nonlocal current_t_start, current_t_bytes, current_t_code
+        if current_t_start is not None and current_t_bytes > 0:
+            groups_str = "^".join(current_t_code)
+            t_line = f"T^{current_t_start:06X}^{current_t_bytes:02X}^{groups_str}"
+            obj_records.append(t_line)
+            current_t_start = None
+            current_t_bytes = 0
+            current_t_code = []
 
     for r in records:
         if not r.object_code:
@@ -670,11 +674,7 @@ def generate_object_program(
         # Check for memory gap
         gap = (current_t_start is not None) and (item_locctr != current_t_start + current_t_bytes)
         if gap:
-            t_line = f"T{current_t_start:06X}{current_t_bytes:02X}{''.join(current_t_code)}"
-            obj_records.append(t_line)
-            current_t_start = None
-            current_t_bytes = 0
-            current_t_code = []
+            flush_t_record()
 
         cur_loc = item_locctr
         code_slice = item_code
@@ -682,11 +682,7 @@ def generate_object_program(
         while code_slice:
             space_left = 30 - current_t_bytes
             if space_left == 0:
-                t_line = f"T{current_t_start:06X}{current_t_bytes:02X}{''.join(current_t_code)}"
-                obj_records.append(t_line)
-                current_t_start = None
-                current_t_bytes = 0
-                current_t_code = []
+                flush_t_record()
                 space_left = 30
 
             take_bytes = min(len(code_slice) // 2, space_left)
@@ -700,15 +696,11 @@ def generate_object_program(
             cur_loc += take_bytes
             code_slice = code_slice[take_bytes * 2 :]
 
-    if current_t_start is not None and current_t_bytes > 0:
-        t_line = f"T{current_t_start:06X}{current_t_bytes:02X}{''.join(current_t_code)}"
-        obj_records.append(t_line)
+    flush_t_record()
 
     # 3. Modification Records (M)
+    # M^LOCATION^05
     # Generate for symbolic Format 4 instructions requiring relocation
-    # Col 1: M
-    # Col 2-7: Address of 20-bit address field to be modified (instruction LOCCTR + 1)
-    # Col 8-9: Length in half-bytes (05)
     for r in records:
         irec = r.intermediate_record
         if irec and irec.parsed_line:
@@ -723,12 +715,11 @@ def generate_object_program(
                         is_numeric = True
 
                 if not is_numeric:
-                    mod_line = f"M{r.locctr + 1:06X}05"
+                    mod_line = f"M^{r.locctr + 1:06X}^05"
                     obj_records.append(mod_line)
 
     # 4. End Record (E)
-    # Col 1: E
-    # Col 2-7: Starting execution address (from END operand, or program start address)
+    # E^EXECUTION_ADDRESS
     exec_start = start_addr
     for irec in pass1_result.intermediate_records:
         if (
@@ -745,7 +736,7 @@ def generate_object_program(
                     exec_start = int(end_sym, 10)
             break
 
-    end_record = f"E{exec_start:06X}"
+    end_record = f"E^{exec_start:06X}"
     obj_records.append(end_record)
 
     return obj_records
