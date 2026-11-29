@@ -725,15 +725,17 @@ def generate_object_program(
     flush_t_record()
 
     # 3. Modification Records (M)
-    # M^LOCATION^LENGTH
+    # M^LOCATION^LENGTH^+PROGRAM_NAME
     # - Symbolic Format 4 instructions: length 05 half-bytes (address starts at locctr + 1)
     # - Relocatable WORD statements: length 06 half-bytes (full 3-byte field starts at locctr)
     # Location is byte offset relative to the program origin (start_addr)
+    # Program name matches the 6-character header format: prog_name[:6]
+    m_prog_name = prog_name[:6]
     for r in records:
         # Check relocatable WORD
         if r.is_relocatable_word:
             mod_offset = r.locctr - start_addr
-            mod_line = f"M^{mod_offset:06X}^06"
+            mod_line = f"M^{mod_offset:06X}^06^+{m_prog_name}"
             obj_records.append(mod_line)
             continue
 
@@ -752,7 +754,7 @@ def generate_object_program(
 
                 if not is_numeric:
                     mod_offset = r.locctr + 1 - start_addr
-                    mod_line = f"M^{mod_offset:06X}^05"
+                    mod_line = f"M^{mod_offset:06X}^05^+{m_prog_name}"
                     obj_records.append(mod_line)
 
     # 4. End Record (E)
