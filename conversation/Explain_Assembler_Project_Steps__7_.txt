@@ -1,0 +1,2338 @@
+Explain Assembler Project Steps (7)
+===================================
+
+ChatGPT:
+Good! The previous duplicated conditions are now fixed, and the instruction-size calculation increments LOCCTR only once. The structure is much cleaner.
+However, I found three remaining issues worth addressing before we test Stage 1.
+1. Invalid instruction addresses are still inserted into SYMTAB
+Currently, you check whether the instruction starts outside the valid address range:
+if record_locctr > MAX_ADDR:
+    errors.append(...)
+
+But the code continues and inserts the instruction's label into SYMTAB anyway.
+That means an invalid address could become a symbol address.
+For now, when an instruction starts beyond MAX_ADDR, report the error and avoid inserting its label as though it were valid.
+2. Program length can become incorrect after an overflow
+Suppose LOCCTR is FFFFE and the next instruction occupies 3 bytes.
+The instruction cannot fit, so you correctly report an overflow and don't advance LOCCTR. However, the intermediate record and symbol handling still make it look like the instruction was allocated.
+We should avoid treating an instruction that cannot fit as successfully allocated.
+3. Format 4 validation is incomplete
+This code:
+if line.is_extended:
+    if line.base_mnemonic in OPTAB:
+        inst_size = 4
+
+Accepts any mnemonic in OPTAB as Format 4, including Format 1 and Format 2 instructions.
+For example, +CLEAR should not be accepted as a valid Format 4 instruction.
+We need to verify that the underlying instruction supports Format 4 before assigning four bytes.
+
+What I recommend next
+Before making more changes, let's ask Antigravity to inspect how the parser represents extended instructions and how OPTAB identifies instruction formats. That will let us implement Format 4 validation correctly without guessing.
+Inspect the existing src/parser.py and src/optable.py.
+I need to understand how the project currently represents and identifies valid Format 4 instructions.
+Report:
+
+How ParsedLine.is_extended is set.
+How the parser handles + before an instruction mnemonic.
+Whether OPTAB contains enough information to distinguish Format 1, Format 2, and Format 3/4-capable instructions.
+How the parser classifies an unknown mnemonic.
+Whether the parser rejects extended Format 1 and Format 2 instructions.
+
+Do not modify any files. Do not create tests. Do not commit or push.
+Show the relevant existing code and explain your findings.
+Current progress
+Stage 1 structure cleaned up Functional verification pending
+We have the basic framework for:
+
+START and default origin.
+Instruction address assignment.
+SYMTAB insertion.
+Intermediate records.
+END detection.
+Program length calculation.
+
+After the parser inspection, we'll finish the remaining Stage 1 corrections and run a small number of focused checks. Then we can move on to the storage directives: BYTE, WORD, RESB, and RESW.
+
+You:
+📎 [Attached file: Pasted text(1).txt — TXT, 22 KB]
+
+ChatGPT:
+I inspected the uploaded parser.py. It gives us the answers we needed, and there is good news: your parser already validates Format 4 correctly. We don't need to modify it.
+Here's what I found.
+1. How is_extended works
+In parse_line(), the parser checks whether the operation starts with +:
+if operation_token.startswith("+"):
+    is_extended = True
+    base_mnemonic = operation_token[1:].upper()
+
+For example:
+
+
+
+Source operation
+is_extended
+base_mnemonic
+
+
+
+LDA
+False
+LDA
+
+
++LDA
+True
+LDA
+
+
++JSUB
+True
+JSUB
+
+
+Notice that the + is removed from base_mnemonic. This means Pass 1 can look up the instruction in OPTAB normally.
+2. Does the parser reject invalid Format 4 instructions?
+Already implemented
+The parser checks the instruction's OPTAB size:
+if inst_info.get("size") != 3:
+    errors.append(
+        f"Instruction '{base_mnemonic}' is Format "
+        f"{inst_info.get('size')} and cannot be extended (+)."
+    )
+else:
+    is_instruction = True
+    inst_size = 4
+
+Therefore:
+
++LDA → accepted as extended Format 4.
++JSUB → accepted as extended Format 4.
++CLEAR → rejected because CLEAR is Format 2.
++FIX → rejected because FIX is Format 1.
+
+This is exactly what we want.
+3. Does OPTAB distinguish instruction formats?
+Yes. Your OPTAB stores the instruction size.
+
+
+
+OPTAB size
+Instruction format
+
+
+
+1
+Format 1
+
+
+2
+Format 2
+
+
+3
+Format 3, potentially extendable to Format 4
+
+
+Pass 1 can therefore use:
+if line.is_extended:
+    inst_size = 4
+else:
+    inst_size = OPTAB[line.base_mnemonic]["size"]
+
+The parser is responsible for rejecting illegal extended instructions.
+4. How unknown instructions are classified
+The parser handles unknown operations in two ways.
+For ordinary operations:
+else:
+    errors.append(f"Unknown operation: '{operation_token}'.")
+
+For extended operations:
+else:
+    errors.append(f"Unknown extended operation: '{operation_token}'.")
+
+In both cases:
+
+is_instruction remains False.
+is_directive remains False.
+The parser records an error in ParsedLine.errors.
+
+This matters because your current Pass 1 code has an elif not line.is_directive branch that reports another unrecognized-instruction error. It may duplicate the parser's error.
+We should fix that duplication later, preferably by preserving the parser error without adding another copy.
+5. Final findings
+
+
+
+Question
+Finding
+
+
+
+How is Format 4 detected?
++ prefix
+
+
+Is + removed from mnemonic?
+Yes
+
+
+Are Format 1/2 extensions rejected?
+Yes
+
+
+Can OPTAB identify formats?
+Yes, through size
+
+
+Are unknown operations detected?
+Yes
+
+
+Does Pass 1 need to validate Format 4 eligibility again?
+Not necessarily; parser already does it
+
+
+
+What should we do next?
+Now that we understand the parser, I recommend one small Pass 1 correction.
+Remove the redundant Format 4 validation in Pass 1 and trust the parser's classification, while still checking that the mnemonic exists in OPTAB before assigning its size.
+Then we'll address the more important issue: making sure invalid parsed lines do not accidentally enter SYMTAB or consume memory.
+Use this prompt in Antigravity:
+Review src/pass1.py using the existing behavior of src/parser.py.
+Make only these targeted changes:
+
+For valid instructions, determine the size using:
+4 bytes when line.is_extended is True.
+The OPTAB size otherwise.
+
+
+Do not duplicate Format 4 eligibility validation. The parser already rejects extended Format 1 and Format 2 instructions.
+Do not add a second unknown-operation error when the parser has already reported the unknown operation in line.errors.
+Do not insert labels into SYMTAB or advance LOCCTR for instructions whose parsed line is invalid.
+Preserve all existing valid behavior.
+Modify only src/pass1.py.
+Do not implement BYTE, WORD, RESB, RESW, literals, or LTORG.
+Do not create tests, commit, or push.
+Show the exact changes and explain them.
+
+Do not rewrite the module.
+After that, we'll verify the basic instruction-address assignment before moving to storage directives.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: ParsedLine
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label,
+        "operation": self.parsed_line.operation,
+        "operand": self.parsed_line.operand,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        program_name = line.label
+
+        if line.operand:
+            try:
+                start_address = int(line.operand.strip(), 16)
+                if start_address > MAX_ADDR or start_address < 0:
+                    errors.append(
+                        f"Starting address 0x{start_address:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_address = 0
+                    locctr = 0
+                else:
+                    locctr = start_address
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_address = 0
+                locctr = 0
+        else:
+            start_address = 0
+            locctr = 0
+
+        # Insert program label into SYMTAB at starting address
+        if line.label:
+            try:
+                symtab.insert(line.label, locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Record label into SYMTAB if present
+        if line.label:
+            try:
+                symtab.insert(line.label, record_locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Determine instruction size
+        if line.is_extended:
+            if line.base_mnemonic in OPTAB:
+                inst_size = 4
+            else:
+                errors.append(
+                    f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
+                )
+                inst_size = 0
+        elif line.base_mnemonic in OPTAB:
+            inst_size = OPTAB[line.base_mnemonic]["size"]
+        else:
+            errors.append(
+                f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
+            )
+            inst_size = 0
+        # Do not insert labels or advance LOCCTR if the parsed line is invalid
+        if line.is_valid:
+            # Record label into SYMTAB if present
+            if line.label:
+                try:
+                    symtab.insert(line.label, record_locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+
+        # Advance LOCCTR only when the overflow check passes
+        if inst_size > 0:
+            # Determine instruction size: 4 for extended Format 4, OPTAB size otherwise
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # Advance LOCCTR only when the overflow check passes
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                locctr += inst_size
+
+    elif not line.is_directive:
+        # Neither a directive nor a recognized instruction
+        # Neither a directive nor a recognized instruction (parser already recorded unknown operation in line.errors)
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        errors.append(
+            f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
+        )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+I reviewed your current pass1.py. There is one important bug and a few duplicated sections that we should fix before moving forward. The good news is that the overall structure is still usable; we do not need to rewrite the module.
+1. The main bug: labels are inserted twice
+Inside the instruction section, you currently insert the label here:
+# Record label into SYMTAB if present
+if line.label:
+    try:
+        symtab.insert(line.label, record_locctr, line.line_num)
+    except DuplicateSymbolError as e:
+        errors.append(str(e))
+
+Then, a little later, you insert the same label again:
+# Do not insert labels or advance LOCCTR if the parsed line is invalid
+if line.is_valid:
+    if line.label:
+        try:
+            symtab.insert(line.label, record_locctr, line.line_num)
+        except DuplicateSymbolError as e:
+            errors.append(str(e))
+
+This is a serious problem. Every valid instruction with a label will attempt to insert that label twice. The second insertion will be treated as a duplicate symbol, even though the source contains only one occurrence.
+The first insertion must be removed. Labels should only be inserted once, and only for valid instructions.
+2. Invalid instructions still advance LOCCTR
+You added a check for line.is_valid, but it only protects the second label insertion.
+The instruction-size calculation and LOCCTR advancement happen outside that check.
+That means an instruction with invalid operands could still consume memory.
+For example:
+       CLEAR INVALID_REGISTER
+       LDA   VALUE
+VALUE  WORD  5
+
+If CLEAR is invalid, it should not consume two bytes in Pass 1.
+We should make sure that invalid instructions do not:
+
+Enter SYMTAB.
+Consume memory.
+Get treated as successfully allocated instructions.
+
+3. Unknown instructions can generate duplicate errors
+Your parser already adds an error for unknown operations.
+But this section adds another one:
+elif not line.is_directive:
+    intermediate_records.append(
+        IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+    )
+    errors.append(
+        f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
+    )
+
+We should preserve the intermediate record, but avoid adding the same error again if the parser has already reported it.
+4. What we should do next
+Give Antigravity this narrowly scoped task:
+Review and correct src/pass1.py only.
+Make these targeted corrections:
+
+Fix the duplicate label insertion in the instruction section. Each valid instruction label must be inserted into SYMTAB exactly once.
+Ensure invalid parsed instructions do not insert labels into SYMTAB or advance LOCCTR.
+Keep valid instruction sizing correct:
+Format 1: 1 byte.
+Format 2: 2 bytes.
+Format 3: 3 bytes.
+Format 4 (is_extended=True): 4 bytes.
+
+
+Avoid adding duplicate unknown-operation errors when the parser has already reported them.
+Preserve intermediate records for source lines as appropriate, including invalid lines, so errors can be traced to their original source lines.
+Preserve the existing START, END, address overflow, and program-length behavior.
+
+Restrictions:
+
+Modify only src/pass1.py.
+Do not implement BYTE, WORD, RESB, RESW, literals, or LTORG.
+Do not modify parser.py or any other module.
+Do not create a large test suite.
+Do not commit or push.
+Do not rewrite the entire module.
+
+After making the changes, show me the modified instruction-handling section and explain exactly what changed.
+5. Where we are in Pass 1
+We are still working on the first stage: START, instruction addresses, labels, and basic LOCCTR management.
+We are not ready to call Pass 1 complete. We still need to implement:
+
+BYTE, WORD, RESB, and RESW.
+Literal collection and allocation at LTORG.
+Literal allocation at END.
+Final program length and remaining validation.
+
+Let's fix the current issues first, then verify the basic instruction-addressing behavior with a few focused checks. No need to bring back the huge test suite.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: ParsedLine
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label,
+        "operation": self.parsed_line.operation,
+        "operand": self.parsed_line.operand,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        program_name = line.label
+
+        if line.operand:
+            try:
+                start_address = int(line.operand.strip(), 16)
+                if start_address > MAX_ADDR or start_address < 0:
+                    errors.append(
+                        f"Starting address 0x{start_address:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_address = 0
+                    locctr = 0
+                else:
+                    locctr = start_address
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_address = 0
+                locctr = 0
+        else:
+            start_address = 0
+            locctr = 0
+
+        # Insert program label into SYMTAB at starting address
+        if line.label:
+            try:
+                symtab.insert(line.label, locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Record label into SYMTAB if present
+        if line.label:
+            try:
+                symtab.insert(line.label, record_locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Determine instruction size
+        if line.is_extended:
+            if line.base_mnemonic in OPTAB:
+                inst_size = 4
+            else:
+                errors.append(
+                    f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
+                )
+                inst_size = 0
+        elif line.base_mnemonic in OPTAB:
+            inst_size = OPTAB[line.base_mnemonic]["size"]
+        else:
+            errors.append(
+                f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
+            )
+            inst_size = 0
+        # Do not insert labels or advance LOCCTR if the parsed line is invalid
+        if line.is_valid:
+            # Record label into SYMTAB if present
+            if line.label:
+                try:
+                    symtab.insert(line.label, record_locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+
+        # Advance LOCCTR only when the overflow check passes
+        if inst_size > 0:
+            # Determine instruction size: 4 for extended Format 4, OPTAB size otherwise
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # Advance LOCCTR only when the overflow check passes
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                locctr += inst_size
+
+    elif not line.is_directive:
+        # Neither a directive nor a recognized instruction
+        # Neither a directive nor a recognized instruction (parser already recorded unknown operation in line.errors)
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        errors.append(
+            f"Unrecognized instruction '{line.operation}' on line {line.line_num}."
+        )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+This is still the old, unfixed version of pass1.py. The duplicate label insertion and invalid-instruction LOCCTR issues are still present.
+I can point to the exact problems:
+1. Duplicate label insertion
+You insert the label before checking whether the parsed line is valid:
+if line.label:
+    try:
+        symtab.insert(line.label, record_locctr, line.line_num)
+    except DuplicateSymbolError as e:
+        errors.append(str(e))
+
+Then you insert it again inside if line.is_valid:.
+The first insertion must be removed. Keep only one insertion, inside the validity check.
+2. Invalid instructions still advance LOCCTR
+Your current code checks line.is_valid only when inserting the label. The LOCCTR advancement is outside that condition.
+Move the sizing and overflow logic inside the valid-instruction condition. Invalid instructions should not consume memory.
+3. Unknown-operation errors are duplicated
+The parser already records unknown operations in line.errors. Your final elif not line.is_directive: adds another error for the same problem.
+Keep the intermediate record, but don't add a duplicate error.
+What I want you to do next
+It looks like Antigravity's corrections haven't been applied yet. Use this instruction:
+The previous corrections have NOT been applied. Please modify src/pass1.py now.
+In the instruction-handling section:
+
+Remove the first label insertion block.
+Only insert an instruction label if line.is_valid is True.
+Only calculate instruction allocation and advance LOCCTR if line.is_valid is True.
+Keep the existing instruction sizes: 1, 2, 3, and 4 bytes.
+Keep one intermediate record per instruction line, including invalid instructions.
+In the unknown-operation branch, do not append another error if the parser has already supplied one in line.errors.
+
+Do not modify any other file.
+Do not implement additional directives.
+Do not rewrite the module.
+Show the changed instruction-handling section when finished.
+Important: Don't proceed to BYTE, WORD, RESB, or RESW yet. First, show me Antigravity's corrected instruction-handling section so I can verify that it actually fixed these issues.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: ParsedLine
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label,
+        "operation": self.parsed_line.operation,
+        "operand": self.parsed_line.operand,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        program_name = line.label
+
+        if line.operand:
+            try:
+                start_address = int(line.operand.strip(), 16)
+                if start_address > MAX_ADDR or start_address < 0:
+                    errors.append(
+                        f"Starting address 0x{start_address:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_address = 0
+                    locctr = 0
+                else:
+                    locctr = start_address
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_address = 0
+                locctr = 0
+        else:
+            start_address = 0
+            locctr = 0
+
+        # Insert program label into SYMTAB at starting address
+        if line.label:
+            try:
+                symtab.insert(line.label, locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Keep one intermediate record per instruction line, including invalid instructions
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Do not insert labels or advance LOCCTR if the parsed line is invalid
+        # Only insert label and calculate allocation / advance LOCCTR if line.is_valid is True
+        if line.is_valid:
+            # Record label into SYMTAB if present
+            # Insert instruction label into SYMTAB exactly once
+            if line.label:
+                try:
+                    symtab.insert(line.label, record_locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+
+            # Determine instruction size: 4 for extended Format 4, OPTAB size otherwise
+            # Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # Advance LOCCTR only when the overflow check passes
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                locctr += inst_size
+
+    elif not line.is_directive:
+        # Neither a directive nor a recognized instruction (parser already recorded unknown operation in line.errors)
+        # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        if not line.errors:
+            errors.append(
+                f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+            )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+Good! The previous three issues have been corrected. This version is much cleaner, and I can confirm the following:
+
+
+
+Issue
+Status
+
+
+
+Duplicate instruction-label insertion
+Fixed
+
+
+Invalid instructions advancing LOCCTR
+Fixed
+
+
+Duplicate unknown-operation errors
+Fixed
+
+
+Intermediate records for invalid instructions
+Preserved
+
+
+Format 1–4 instruction sizes
+Correct
+
+
+One remaining issue to address
+There is a subtle problem with the address-overflow check.
+Currently, you insert the label into SYMTAB before checking whether the instruction fits in the available address space.
+For example, if an instruction starts at 0xFFFFF and requires 3 bytes:
+
+The overflow check correctly reports an error.
+LOCCTR does not advance.
+But its label has already been inserted into SYMTAB.
+
+That symbol would point to an instruction that could not be allocated correctly.
+We should insert the label only after the overflow check succeeds.
+Next small correction
+Give Antigravity this instruction:
+In src/pass1.py, make one targeted correction to instruction allocation:
+Currently, a valid instruction's label is inserted into SYMTAB before checking whether its instruction size causes address overflow.
+Change the order so that:
+
+Determine the instruction size.
+Check whether record_locctr + inst_size > MAX_LOCCTR.
+If overflow occurs, report the error and do not insert the label or advance LOCCTR.
+If allocation succeeds, insert the label exactly once and advance LOCCTR.
+
+Preserve all other existing behavior.
+Modify only src/pass1.py. Do not implement additional directives or rewrite the module.
+After that
+We'll verify the basic Stage 1 behavior with a few focused examples:
+
+Format 1, 2, 3, and 4 address increments.
+Labels and duplicate labels.
+START address and program length.
+Invalid instruction behavior.
+
+Then we can move on to BYTE, WORD, RESB, and RESW.
+You're making progress. The instruction-handling portion is getting close to being ready for the next stage.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: ParsedLine
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label,
+        "operation": self.parsed_line.operation,
+        "operand": self.parsed_line.operand,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        program_name = line.label
+
+        if line.operand:
+            try:
+                start_address = int(line.operand.strip(), 16)
+                if start_address > MAX_ADDR or start_address < 0:
+                    errors.append(
+                        f"Starting address 0x{start_address:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_address = 0
+                    locctr = 0
+                else:
+                    locctr = start_address
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_address = 0
+                locctr = 0
+        else:
+            start_address = 0
+            locctr = 0
+
+        # Insert program label into SYMTAB at starting address
+        if line.label:
+            try:
+                symtab.insert(line.label, locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Keep one intermediate record per instruction line, including invalid instructions
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Only insert label and calculate allocation / advance LOCCTR if line.is_valid is True
+        # Only process instruction if line.is_valid is True
+        if line.is_valid:
+            # Insert instruction label into SYMTAB exactly once
+            if line.label:
+                try:
+                    symtab.insert(line.label, record_locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+
+            # Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # Advance LOCCTR only when the overflow check passes
+            # 2 & 3. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                # 4. Allocation succeeded: insert label exactly once and advance LOCCTR
+                if line.label:
+                    try:
+                        symtab.insert(line.label, record_locctr, line.line_num)
+                    except DuplicateSymbolError as e:
+                        errors.append(str(e))
+
+                locctr += inst_size
+
+    elif not line.is_directive:
+        # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        if not line.errors:
+            errors.append(
+                f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+            )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+Antigravity has partially fixed the issue, but introduced a new duplicate insertion. Don't move to the next stage just yet.
+1. What is fixed?
+
+The instruction label is no longer inserted before the overflow check.
+Invalid instructions do not advance LOCCTR.
+Unknown-operation errors are not duplicated when the parser has already reported them.
+Intermediate records are preserved for invalid instruction lines.
+
+2. What is still wrong?
+Look at this section:
+# Insert instruction label into SYMTAB exactly once
+if line.label:
+    try:
+        symtab.insert(line.label, record_locctr, line.line_num)
+    except DuplicateSymbolError as e:
+        errors.append(str(e))
+
+This appears before the overflow check.
+Then, after the overflow check succeeds, you insert the same label again:
+else:
+    # 4. Allocation succeeded: insert label exactly once and advance LOCCTR
+    if line.label:
+        try:
+            symtab.insert(line.label, record_locctr, line.line_num)
+        except DuplicateSymbolError as e:
+            errors.append(str(e))
+
+    locctr += inst_size
+
+So every valid instruction with a label will still trigger a false duplicate-symbol error.
+3. The final correction
+Remove the first label insertion block entirely. Keep the insertion inside the successful allocation branch.
+The instruction-handling logic should have this structure:
+if line.is_valid:
+    inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+    if record_locctr + inst_size > MAX_LOCCTR:
+        errors.append(
+            f"Address overflow on line {line.line_num}: "
+            f"Instruction of size {inst_size} at 0x{record_locctr:05X} "
+            f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+        )
+    else:
+        if line.label:
+            try:
+                symtab.insert(line.label, record_locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        locctr += inst_size
+
+4. What to tell Antigravity
+One duplicate label insertion remains in src/pass1.py.
+Inside the instruction-handling section, remove the label insertion block that appears BEFORE the address-overflow check.
+Keep the label insertion block that appears inside the successful allocation else branch, AFTER the overflow check.
+Do not change anything else. Do not rewrite the function or modify other files.
+After this, we'll do a few focused checks of the instruction sizes and symbol addresses. We're very close to finishing this first Pass 1 stage.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: ParsedLine
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label,
+        "operation": self.parsed_line.operation,
+        "operand": self.parsed_line.operand,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        program_name = line.label
+
+        if line.operand:
+            try:
+                start_address = int(line.operand.strip(), 16)
+                if start_address > MAX_ADDR or start_address < 0:
+                    errors.append(
+                        f"Starting address 0x{start_address:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_address = 0
+                    locctr = 0
+                else:
+                    locctr = start_address
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_address = 0
+                locctr = 0
+        else:
+            start_address = 0
+            locctr = 0
+
+        # Insert program label into SYMTAB at starting address
+        if line.label:
+            try:
+                symtab.insert(line.label, locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Keep one intermediate record per instruction line, including invalid instructions
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Only process instruction if line.is_valid is True
+        if line.is_valid:
+            # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # 2 & 3. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+            # 2. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                # 4. Allocation succeeded: insert label exactly once and advance LOCCTR
+                # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+                if line.label:
+                    try:
+                        symtab.insert(line.label, record_locctr, line.line_num)
+                    except DuplicateSymbolError as e:
+                        errors.append(str(e))
+
+                locctr += inst_size
+
+    elif not line.is_directive:
+        # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        if not line.errors:
+            errors.append(
+                f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+            )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+Excellent! The duplicate label insertion is now fixed. The instruction-handling section is finally in the correct order.
+Verification
+
+
+
+Check
+Result
+
+
+
+Determine instruction size
+Correct
+
+
+Check address overflow
+Correct
+
+
+Insert label only after successful allocation
+Correct
+
+
+Advance LOCCTR after successful allocation
+Correct
+
+
+Invalid instructions don't consume memory
+Correct
+
+
+No duplicate label insertion
+Correct
+
+
+One small thing: Antigravity duplicated two comments:
+# 2 & 3. Check for address overflow...
+# 2. Check for address overflow...
+
+And:
+# 4. Allocation succeeded...
+# 3. Allocation succeeded...
+
+These are harmless, but you can remove one comment from each pair for cleanliness.
+Next: Verify Stage 1 before expanding it
+Let's use one small SIC/XE program to check all four instruction formats.
+COPY    START   1000
+FIRST   FIX
+        CLEAR   X
+        LDA     VALUE
+        +JSUB   RDREC
+VALUE   WORD    5
+RDREC   RSUB
+        END     FIRST
+
+Expected instruction addresses:
+
+
+
+Label
+Instruction
+Address
+Size
+
+
+
+FIRST
+FIX
+1000
+1
+
+
+—
+CLEAR X
+1001
+2
+
+
+—
+LDA VALUE
+1003
+3
+
+
+—
++JSUB RDREC
+1006
+4
+
+
+VALUE
+WORD 5
+100A
+Not implemented yet
+
+
+RDREC
+RSUB
+100A
+3
+
+
+The expected final LOCCTR after the currently implemented instructions is 100D, but remember that WORD is not implemented yet, so this is a reference for the completed version, not a passing test of your current code.
+One important distinction: Your current Pass 1 only allocates instructions. It does not yet allocate data directives.
+Run a focused check of the four instruction formats and their symbol addresses. Then share the output with me. We'll verify it before implementing the data directives.
+
+You:
+next
+
+ChatGPT:
+Next, we'll implement BYTE, WORD, RESB, and RESW in Pass 1.
+These directives are important because they reserve or allocate memory, and Pass 1 must update LOCCTR correctly even though it does not generate object code yet.
+We'll keep the same approach: understand the rules, make one bounded change, then verify it.
+Stage 2 — Data directives
+
+
+
+Directive
+Purpose
+LOCCTR change
+
+
+
+BYTE
+Store a character or hexadecimal constant
+Constant length in bytes
+
+
+WORD
+Reserve and initialize one 3-byte word
++3
+
+
+RESB
+Reserve a specified number of bytes
++n
+
+
+RESW
+Reserve a specified number of words
++3n
+
+ChatGPT:
+Next, we'll implement BYTE, WORD, RESB, and RESW in Pass 1.
+These directives are important because they reserve or allocate memory, and Pass 1 must update LOCCTR correctly even though it does not generate object code yet.
+We'll keep the same approach: understand the rules, make one bounded change, then verify it.
+Stage 2 — Data directives
+
+
+
+Directive
+Purpose
+LOCCTR change
+
+
+
+BYTE
+Store a character or hexadecimal constant
+Constant length in bytes
+
+
+WORD
+Reserve and initialize one 3-byte word
++3
+
+
+RESB
+Reserve a specified number of bytes
++n
+
+
+RESW
+Reserve a specified number of words
++3n
+
+
+1. Understand how each directive works
+BYTE
+The number of bytes depends on the constant:
+       BYTE C'EOF'
+       BYTE X'F1A0'
+
+
+C'EOF' contains 3 characters, so it occupies 3 bytes.
+X'F1A0' contains 4 hexadecimal digits, so it occupies 2 bytes.
+
+WORD
+VALUE  WORD  100
+
+A WORD always occupies 3 bytes, regardless of the value.
+RESB
+BUFFER RESB  20
+
+Reserves 20 bytes. LOCCTR increases by 20.
+RESW
+TABLE  RESW  10
+
+Reserves 10 words. Since each word is 3 bytes:
+[
+10 \times 3 = 30 \text{ bytes}
+]
+LOCCTR increases by 30.
+2. Let's calculate an example
+Consider:
+COPY   START  1000
+FIRST  BYTE   C'EOF'
+       BYTE   X'F1A0'
+VALUE  WORD   100
+BUFFER RESB   20
+TABLE  RESW   10
+       END    FIRST
+
+The expected addresses are:
+
+
+
+Statement
+Address
+Size
+Next LOCCTR
+
+
+
+FIRST BYTE C'EOF'
+1000
+3
+1003
+
+
+BYTE X'F1A0'
+1003
+2
+1005
+
+
+VALUE WORD 100
+1005
+3
+1008
+
+
+BUFFER RESB 20
+1008
+20
+101C
+
+
+TABLE RESW 10
+101C
+30
+103A
+
+
+Expected program length: 003A
+All addresses and sizes here are hexadecimal except the RESB/RESW operand values, which are decimal.
+3. Before implementing, inspect the existing validation
+We don't want Antigravity inventing new validation or duplicating something already implemented in parser.py.
+Give it this prompt:
+Inspect the existing files src/pass1.py, src/parser.py, and src/directives.py.
+I am preparing to implement BYTE, WORD, RESB, and RESW in Pass 1.
+Do not modify any files.
+Report:
+
+How BYTE operands are currently validated.
+How WORD operands are currently validated.
+How RESB and RESW operands are currently validated.
+Whether RESB and RESW operands are interpreted as decimal integers.
+How directive names and operand schemas are represented in directives.py.
+Whether the parser already rejects invalid operands for these directives.
+What information Pass 1 needs to calculate the memory size of each directive.
+
+Do not create tests, change code, or implement anything.
+I only want an inspection report based on the existing code.
+Why are we inspecting first? Because Pass 1 should use the parser's existing validation rather than duplicate it. Once you share the report, we'll implement the four directives in one controlled step, without touching unrelated files.
+
+ChatGPT:
+1. Understand how each directive works
+BYTE
+The number of bytes depends on the constant:
+       BYTE C'EOF'
+       BYTE X'F1A0'
+
+
+C'EOF' contains 3 characters, so it occupies 3 bytes.
+X'F1A0' contains 4 hexadecimal digits, so it occupies 2 bytes.
+
+WORD
+VALUE  WORD  100
+
+A WORD always occupies 3 bytes, regardless of the value.
+RESB
+BUFFER RESB  20
+
+Reserves 20 bytes. LOCCTR increases by 20.
+RESW
+TABLE  RESW  10
+
+Reserves 10 words. Since each word is 3 bytes:
+[
+10 \times 3 = 30 \text{ bytes}
+]
+LOCCTR increases by 30.
+2. Let's calculate an example
+Consider:
+COPY   START  1000
+FIRST  BYTE   C'EOF'
+       BYTE   X'F1A0'
+VALUE  WORD   100
+BUFFER RESB   20
+TABLE  RESW   10
+       END    FIRST
+
+The expected addresses are:
+
+
+
+Statement
+Address
+Size
+Next LOCCTR
+
+
+
+FIRST BYTE C'EOF'
+1000
+3
+1003
+
+
+BYTE X'F1A0'
+1003
+2
+1005
+
+
+VALUE WORD 100
+1005
+3
+1008
+
+
+BUFFER RESB 20
+1008
+20
+101C
+
+
+TABLE RESW 10
+101C
+30
+103A
+
+
+Expected program length: 003A
+All addresses and sizes here are hexadecimal except the RESB/RESW operand values, which are decimal.
+3. Before implementing, inspect the existing validation
+We don't want Antigravity inventing new validation or duplicating something already implemented in parser.py.
+Give it this prompt:
+Inspect the existing files src/pass1.py, src/parser.py, and src/directives.py.
+I am preparing to implement BYTE, WORD, RESB, and RESW in Pass 1.
+Do not modify any files.
+Report:
+
+How BYTE operands are currently validated.
+How WORD operands are currently validated.
+How RESB and RESW operands are currently validated.
+Whether RESB and RESW operands are interpreted as decimal integers.
+How directive names and operand schemas are represented in directives.py.
+Whether the parser already rejects invalid operands for these directives.
+What information Pass 1 needs to calculate the memory size of each directive.
+
+Do not create tests, change code, or implement anything.
+I only want an inspection report based on the existing code.
+Why are we inspecting first? Because Pass 1 should use the parser's existing validation rather than duplicate it. Once you share the report, we'll implement the four directives in one controlled step, without touching unrelated files.
+
+You:
+An inspection of src/directives.py, src/parser.py, and src/pass1.py was conducted. The findings for each question are detailed below:
+
+1. How BYTE operands are currently validated
+In src/parser.py and src/parser.py, BYTE operands undergo thorough validation via _validate_byte_operand(operand):
+
+Quote balance: Checks for matching single quotes (trimmed.count("'") % 2 == 0).
+Structure match: Matches against regex r"([A-Za-z])'(.*)'".
+Prefix validation: The prefix must be either 'C' (character) or 'X' (hexadecimal). Any other prefix (e.g., Z'...') is rejected.
+Empty content: Rejects empty contents (C'' or X'').
+Hexadecimal constraints (X'...'):      
+Validates that the number of hex digits is even (len(content) % 2 == 0).
+Validates that characters contain only valid hex characters (^[0-9A-Fa-f]+$).
+
+
+Character constraints (C'...'):      
+Preserves spaces and characters inside the quotes.
+
+
+
+
+2. How WORD operands are currently validated
+In src/parser.py:
+
+The parser only validates operand presence: it checks that operand is not None.
+The parser does not validate the operand's content, format, or numeric range.
+Neither integer parsing, sign checking, nor 24-bit word value bound checking is performed in src/parser.py.
+
+
+3. How RESB and RESW operands are currently validated
+In src/parser.py:
+
+Like WORD, the parser only verifies that an operand was provided (operand is not None).
+If an operand is missing, it reports: Directive 'RESB' requires an operand. or Directive 'RESW' requires an operand.
+The parser does not validate that the operand is numeric, decimal, positive, or non-negative.
+
+
+4. Whether RESB and RESW operands are interpreted as decimal integers
+
+In existing code: No. In src/parser.py, ParsedLine.operand remains a raw string (e.g. "4096" or "BUFFER_SIZE"). No integer parsing is performed.
+In standard SIC/XE assembly: RESB and RESW operands represent counts of bytes and words respectively and are interpreted as positive decimal integers.
+For Pass 1: Pass 1 will need to convert the operand string to a decimal integer (int(line.operand.strip(), 10)) and validate that the value is a valid non-negative integer.
+
+
+5. How directive names and operand schemas are represented in directives.py
+In src/directives.py:
+
+Directives are stored in a dictionary DIRECTIVES:   
+python
+DIRECTIVES = {
+"BYTE": {
+"category": "Data Definition",
+"has_operand": True,
+"description": "Generates raw byte constant(s) in character (C'...') or hex (X'...') format.",
+},
+"WORD": {
+"category": "Data Definition",
+"has_operand": True,
+"description": "Generates a one-word integer constant (1 word = 3 bytes in SIC/XE).",
+},
+"RESB": {
+"category": "Storage Reservation",
+"has_operand": True,
+"description": "Reserves the specified number of bytes in memory without initializing them.",
+},
+"RESW": {
+"category": "Storage Reservation",
+"has_operand": True,
+"description": "Reserves the specified number of words in memory (number of words * 3 bytes).",
+},
+...
+}
+
+Operand schemas: Unlike OPTAB (which defines operand patterns such as "r,r", "m", or None), DIRECTIVES only specifies a boolean has_operand: True/False. The specific operand syntax and semantics are described informally in the description string rather than through a machine-readable schema.
+
+
+
+6. Whether the parser already rejects invalid operands for these directives
+
+BYTE: Yes. The parser rejects missing operands, invalid prefixes, unclosed quotes, empty content, odd numbers of hex characters, and invalid hex digits.
+WORD: No. It only rejects a completely missing operand. Any non-empty string (e.g. alphabetic strings, malformed numbers, or out-of-range values) is accepted by the parser without errors.
+RESB: No. It only rejects a completely missing operand. Non-numeric or negative values are not rejected by the parser.
+RESW: No. It only rejects a completely missing operand. Non-numeric or negative values are not rejected by the parser.
+
+
+7. What information Pass 1 needs to calculate the memory size of each directive
+To compute memory allocation and advance LOCCTR, Pass 1 needs:
+
+BYTE:      
+Extract the prefix and content from line.operand (e.g., matching r"([CXcx])'(.*)'"):      
+C'...': Size = number of characters in the content (len(content) bytes).
+X'...': Size = number of hex digit pairs (len(content) // 2 bytes).
+
+
+
+
+WORD:      
+Fixed size = 3 bytes (1 SIC/XE word = 3 bytes / 24 bits).
+Pass 1 can also validate that the operand can be parsed as a decimal integer within the 24-bit signed integer range (-8,388,608 to 8,388,607) or 24-bit unsigned limit (16,777,215).
+
+
+RESB:      
+Parse line.operand as a decimal integer N = \text{int}(\text{operand}, 10).
+Size = N bytes.
+
+
+RESW:      
+Parse line.operand as a decimal integer N = \text{int}(\text{operand}, 10).
+Size = 3 \times N bytes (3 bytes per word).
+
+
+Common Pass 1 Requirements for Data Directives:      
+Record IntermediateRecord(line_num, locctr, parsed_line).
+Validate line.is_valid before allocation.
+Verify that locctr + size <= MAX_LOCCTR (address overflow check).
+If a label exists, insert (label, record_locctr, line_num) into SYMTAB.
+Advance locctr += size.
+
+ChatGPT:
+Great. The inspection gives us enough information to implement the four data directives without changing parser.py.
+One important design decision: Pass 1 should validate the numeric operands for WORD, RESB, and RESW itself, because the parser currently only checks that they are present.
+We'll use these rules:
+
+
+
+Directive
+Allocation
+Validation
+
+
+
+BYTE C'EOF'
+3 bytes
+Already validated by parser
+
+
+BYTE X'F1A0'
+2 bytes
+Already validated by parser
+
+
+WORD 100
+3 bytes
+Must be a valid decimal integer
+
+
+RESB 20
+20 bytes
+Must be a non-negative decimal integer
+
+
+RESW 10
+30 bytes
+Must be a non-negative decimal integer
+
+
+For WORD, let's use the 24-bit signed range supported by the inspection report: -8,388,608 through 8,388,607. We should keep that validation separate from the fixed three-byte allocation.
+
+ChatGPT:
+Great. The inspection gives us enough information to implement the four data directives without changing parser.py.
+One important design decision: Pass 1 should validate the numeric operands for WORD, RESB, and RESW itself, because the parser currently only checks that they are present.
+We'll use these rules:
+
+
+
+Directive
+Allocation
+Validation
+
+
+
+BYTE C'EOF'
+3 bytes
+Already validated by parser
+
+
+BYTE X'F1A0'
+2 bytes
+Already validated by parser
+
+
+WORD 100
+3 bytes
+Must be a valid decimal integer
+
+
+RESB 20
+20 bytes
+Must be a non-negative decimal integer
+
+
+RESW 10
+30 bytes
+Must be a non-negative decimal integer
+
+
+For WORD, let's use the 24-bit signed range supported by the inspection report: -8,388,608 through 8,388,607. We should keep that validation separate from the fixed three-byte allocation.
+One decision before coding
+The project requirements specify that WORD occupies three bytes, but don't establish whether values above 8,388,607 should be accepted.
+For this implementation, I recommend allowing the full 24-bit representable range:
+[
+-8,388,608 \leq WORD \leq 16,777,215
+]
+This allows both signed negative values and positive values that fit in 24 bits.
+Are you happy with this WORD range? Once confirmed, we'll give Antigravity the implementation task for src/pass1.py only.
+
+ChatGPT:
+One decision before coding
+The project requirements specify that WORD occupies three bytes, but don't establish whether values above 8,388,607 should be accepted.
+For this implementation, I recommend allowing the full 24-bit representable range:
+[
+-8,388,608 \leq WORD \leq 16,777,215
+]
+This allows both signed negative values and positive values that fit in 24 bits.
+Are you happy with this WORD range? Once confirmed, we'll give Antigravity the implementation task for src/pass1.py only.
+
+You:
+idk bro check the pdf
+
+ChatGPT:
+I checked the project PDF. It does not specify a numeric range for WORD values.
+What it does specify is:
+
+A WORD occupies 3 bytes.
+Multi-byte words must be output most significant byte first.
+The assembler must encode initialized data in Pass 2. 
+
+So the PDF doesn't give us a basis to require either the signed 24-bit range or the full mixed signed/unsigned range I suggested. I shouldn't have presented that as a project requirement.
+
+ChatGPT:
+I checked the project PDF. It does not specify a numeric range for WORD values.
+What it does specify is:
+
+A WORD occupies 3 bytes.
+Multi-byte words must be output most significant byte first.
+The assembler must encode initialized data in Pass 2. 
+
+So the PDF doesn't give us a basis to require either the signed 24-bit range or the full mixed signed/unsigned range I suggested. I shouldn't have presented that as a project requirement.
+There is one more important detail in §4.3: the guide says:
+
+“BYTE, WORD — Encode character and hexadecimal byte constants and three-byte words. Reject malformed or unrepresentable values. Relocate relative word values where needed.” 
+
+My recommendation: use the conventional signed 24-bit range for WORD:
+[
+-8,388,608 \leq WORD \leq 8,388,607
+]
+That is the standard signed range of a 3-byte, two's-complement word. This is a recommendation based on SIC/XE conventions, not a range explicitly stated in your PDF.
+I would use that range unless your textbook's Chapters 1–2 specify otherwise. We shouldn't invent extra rules for your project.
+
+ChatGPT:
+There is one more important detail in §4.3: the guide says:
+
+“BYTE, WORD — Encode character and hexadecimal byte constants and three-byte words. Reject malformed or unrepresentable values. Relocate relative word values where needed.” 
+
+My recommendation: use the conventional signed 24-bit range for WORD:
+[
+-8,388,608 \leq WORD \leq 8,388,607
+]
+That is the standard signed range of a 3-byte, two's-complement word. This is a recommendation based on SIC/XE conventions, not a range explicitly stated in your PDF.
+I would use that range unless your textbook's Chapters 1–2 specify otherwise. We shouldn't invent extra rules for your project.
+
+You:
+ok
+
+ChatGPT:
+Great. We'll use the signed 24-bit range for WORD: -8,388,608 to 8,388,607.
+Next, let's implement only the four data directives in src/pass1.py. Give Antigravity this task:
+Implement Pass 1 support for the following four directives in src/pass1.py only:
+
+BYTE
+
+C'...': size = number of characters inside the quotes.
+X'...': size = number of hexadecimal digits divided by 2.
+Rely on the existing parser validation for malformed BYTE constants.
+
+
+WORD
+
+Always occupies 3 bytes.
+Accept decimal integer values only.
+Valid range: -8,388,608 through 8,388,607, inclusive.
+Reject values outside this range or invalid numeric operands.
+
+
+RESB
+
+Reserve the specified number of bytes.
+Accept non-negative decimal integers, including zero.
+
+
+RESW
+
+Reserve the specified number of words.
+Accept non-negative decimal integers, including zero.
+Each word occupies 3 bytes.
+
+
+
+Implementation requirements:
+
+Record the current LOCCTR in the intermediate record for each statement.
+Insert a label into SYMTAB at the statement's starting address, provided the statement is valid and allocation does not overflow.
+Advance LOCCTR by the calculated size.
+Check address overflow using the existing Pass 1 address limits.
+If an operand is invalid, report an error and do not insert its label or advance LOCCTR.
+If allocation would overflow, report an error and do not insert its label or advance LOCCTR.
+Preserve existing instruction and START/END behavior.
+Keep the existing Pass1Result and IntermediateRecord structures.
+Do not modify parser.py, optable.py, symtab.py, littab.py, or any unrelated files.
+Do not implement literal allocation or other directives in this task.
+Do not create a large test suite, commit, or push anything.
+
+Before editing, inspect the current pass1.py and explain briefly how you will integrate these four directives into its existing flow. Then implement only this task.
+When Antigravity finishes, share its summary and the updated code with me. We'll inspect it before moving on.
+
+If you want, I can:
+
+Implement BYTE, WORD, RESB, RESW in Pass 1
+Provide code example testing new directives
+Describe steps to validate and test Pass 1 with data directives

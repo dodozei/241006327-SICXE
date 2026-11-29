@@ -1,0 +1,1414 @@
+Explain Assembler Project Steps (4)
+===================================
+
+ChatGPT:
+Let's continue with BYTE constant validation, using the same test-first approach we've been following.
+We'll do this in two separate stages:
+
+Add tests that describe which BYTE constants are valid and invalid.
+Only after seeing the test results, implement the validation in parser.py.
+
+We won't change production code yet.
+Step 1 — Understand the BYTE syntax
+In SIC/XE, the BYTE directive supports two constant types:
+
+Character constant: C'EOF' — each character is stored as one byte.
+Hexadecimal constant: X'F1' — each pair of hexadecimal digits represents one byte.
+
+Examples:
+
+
+
+BYTE operand
+Expected result
+Reason
+
+
+
+C'EOF'
+Valid
+Proper character constant
+
+
+C'HELLO WORLD'
+Valid
+Character constants can contain spaces
+
+
+X'F1'
+Valid
+Two hexadecimal digits
+
+
+X'F1A0'
+Valid
+Four hexadecimal digits
+
+
+X'F'
+Invalid
+Odd number of hex digits
+
+
+X'G1'
+Invalid
+G is not a hexadecimal digit
+
+
+C'EOF
+Invalid
+Missing closing quote
+
+
+X'F1
+Invalid
+Missing closing quote
+
+
+Z'F1'
+Invalid
+Unsupported constant type
+
+
+Step 2 — Ask Antigravity to add tests only
+Use this prompt in Antigravity:
+We are continuing development of my SIC/XE assembler. I want to add BYTE constant validation tests using a test-first approach.
+Important: Do not modify any production code. Only modify test/test_parser.py.
+1. Inspect the existing code first
+
+Inspect parser.py to understand how BYTE operands are currently parsed.
+Inspect the existing parser tests and follow their current testing style.
+Do not assume how the parser represents BYTE operands; use its existing structure.
+
+2. Add valid BYTE tests
+Add tests confirming that these operands are accepted:
+
+C'EOF'
+C'HELLO WORLD'
+X'F1'
+X'F1A0'
+
+3. Add invalid BYTE tests
+Add tests confirming that these operands are rejected:
+
+X'F' — odd number of hexadecimal digits.
+X'G1' — invalid hexadecimal character.
+C'EOF — missing closing quote.
+X'F1 — missing closing quote.
+Z'F1' — unsupported constant type.
+
+For invalid cases, check that the parsed line is marked invalid and that an appropriate error is reported.
+4. Requirements
+
+Add tests only; do not modify src/parser.py or any other production file.
+Do not change existing tests.
+Do not rewrite or refactor unrelated code.
+Keep each test focused on one validation rule.
+If an expected behavior conflicts with the existing project specification, explain the conflict instead of silently changing the expected behavior.
+
+5. Run the tests
+Run:
+
+The parser test suite.
+The full existing test suite.
+
+Report:
+
+Which tests passed.
+Which new tests failed.
+The exact failure reasons.
+Which files were modified.
+
+Do not implement the validation yet.
+Step 3 — What to do with the results
+It's okay if the new invalid-input tests fail initially. That's expected: we're checking whether the parser currently accepts invalid BYTE constants.
+Don't ask Antigravity to fix the failures yet. First, send me its test report. We'll examine the failures together, then make the smallest necessary change to parser.py.
+This keeps the work isolated and makes it clear which tests prove the new validation works.
+
+You:
+1. File Modified
+
+test/test_parser.py: Added a new BYTE Constant Validation Tests block with 9 test assertions (4 valid cases, 5 invalid cases).
+
+python
+# -------------------------------------------------------------
+# BYTE Constant Validation Tests (TDD)
+# -------------------------------------------------------------
+# Valid BYTE operands
+byte_valid1 = parse_line("EOF     BYTE    C'EOF'", line_num=34)
+assert_test(byte_valid1.is_valid and byte_valid1.operand == "C'EOF'",
+"Valid BYTE character constant (C'EOF')",
+f"is_valid={byte_valid1.is_valid}, errors={byte_valid1.errors}")
+byte_valid2 = parse_line("MSG     BYTE    C'HELLO WORLD'", line_num=35)
+assert_test(byte_valid2.is_valid and byte_valid2.operand == "C'HELLO WORLD'",
+"Valid BYTE character constant with spaces (C'HELLO WORLD')",
+f"is_valid={byte_valid2.is_valid}, errors={byte_valid2.errors}")
+byte_valid3 = parse_line("HEX1    BYTE    X'F1'", line_num=36)
+assert_test(byte_valid3.is_valid and byte_valid3.operand == "X'F1'",
+"Valid BYTE hexadecimal constant 1 byte (X'F1')",
+f"is_valid={byte_valid3.is_valid}, errors={byte_valid3.errors}")
+byte_valid4 = parse_line("HEX2    BYTE    X'F1A0'", line_num=37)
+assert_test(byte_valid4.is_valid and byte_valid4.operand == "X'F1A0'",
+"Valid BYTE hexadecimal constant 2 bytes (X'F1A0')",
+f"is_valid={byte_valid4.is_valid}, errors={byte_valid4.errors}")
+# Invalid BYTE operands
+byte_err_odd = parse_line("BAD1    BYTE    X'F'", line_num=38)
+assert_test(not byte_err_odd.is_valid and any("even" in e.lower() or "odd" in e.lower() or "length" in e.lower() or "digit" in e.lower() for e in byte_err_odd.errors),
+"Rejected BYTE with odd number of hex digits (X'F')",
+f"is_valid={byte_err_odd.is_valid}, errors={byte_err_odd.errors}")
+byte_err_char = parse_line("BAD2    BYTE    X'G1'", line_num=39)
+assert_test(not byte_err_char.is_valid and any("hex" in e.lower() or "invalid" in e.lower() or "character" in e.lower() for e in byte_err_char.errors),
+"Rejected BYTE with invalid hex character (X'G1')",
+f"is_valid={byte_err_char.is_valid}, errors={byte_err_char.errors}")
+byte_err_quote_c = parse_line("BAD3    BYTE    C'EOF", line_num=40)
+assert_test(not byte_err_quote_c.is_valid and any("quote" in e.lower() for e in byte_err_quote_c.errors),
+"Rejected BYTE with missing closing quote (C'EOF)",
+f"is_valid={byte_err_quote_c.is_valid}, errors={byte_err_quote_c.errors}")
+byte_err_quote_x = parse_line("BAD4    BYTE    X'F1", line_num=41)
+assert_test(not byte_err_quote_x.is_valid and any("quote" in e.lower() for e in byte_err_quote_x.errors),
+"Rejected BYTE with missing closing quote (X'F1)",
+f"is_valid={byte_err_quote_x.is_valid}, errors={byte_err_quote_x.errors}")
+byte_err_type = parse_line("BAD5    BYTE    Z'F1'", line_num=42)
+assert_test(not byte_err_type.is_valid and any("type" in e.lower() or "unsupported" in e.lower() or "prefix" in e.lower() or "c or x" in e.lower() or "constant" in e.lower() for e in byte_err_type.errors),
+"Rejected BYTE with unsupported constant type (Z'F1')",
+f"is_valid={byte_err_type.is_valid}, errors={byte_err_type.errors}")
+
+2. Exact Test Results
+A. Parser Test Suite Output (test_parser.py)
+text
+--- BYTE Constant Validation Tests ---
+  [PASS] Valid BYTE character constant (C'EOF')
+  [PASS] Valid BYTE character constant with spaces (C'HELLO WORLD')
+  [PASS] Valid BYTE hexadecimal constant 1 byte (X'F1')
+  [PASS] Valid BYTE hexadecimal constant 2 bytes (X'F1A0')
+  [FAIL] Rejected BYTE with odd number of hex digits (X'F') - is_valid=True, errors=[]
+  [FAIL] Rejected BYTE with invalid hex character (X'G1') - is_valid=True, errors=[]
+  [PASS] Rejected BYTE with missing closing quote (C'EOF)
+  [PASS] Rejected BYTE with missing closing quote (X'F1)
+  [FAIL] Rejected BYTE with unsupported constant type (Z'F1') - is_valid=True, errors=[]
+======================================================================
+FINAL RESULT: 59 PASSED, 3 FAILED
+======================================================================
+B. Full Test Suite Summary
+
+test_directives.py: 10/10 PASSED
+test_optable.py: 53/53 PASSED
+test_symtab.py: 26/26 PASSED
+test_parser.py: 59 PASSED, 3 FAILED
+
+
+3. Detailed Breakdown of the 9 New Tests
+
+4 Valid Cases (All Passed):
+C'EOF' — PASS
+C'HELLO WORLD' — PASS
+X'F1' — PASS
+X'F1A0' — PASS
+
+
+2 Quote Errors (Passed):
+C'EOF — PASS (Caught by existing unclosed quote detection in _analyze_addressing())
+X'F1 — PASS (Caught by existing unclosed quote detection in _analyze_addressing())
+
+
+3 Format Errors (Failed as Expected):
+X'F' — FAIL (is_valid=True, errors=[]): Parser currently allows odd counts of hex digits.
+X'G1' — FAIL (is_valid=True, errors=[]): Parser currently accepts non-hex characters like 'G'.
+Z'F1' — FAIL (is_valid=True, errors=[]): Parser currently allows prefixes other than C or X.
+
+
+
+The tests are in place to guide the validation implementation whenever you are ready.
+
+ChatGPT:
+Excellent. This is exactly what we wanted from the test-first approach: the tests exposed three missing validation rules, while the existing parser already catches missing closing quotes.
+Let's keep the implementation small and focused.
+1. Understand the results
+6 passed 3 failed as expected
+
+
+
+Test
+Result
+What it tells us
+
+
+
+C'EOF'
+Pass
+Character constants are accepted
+
+
+C'HELLO WORLD'
+Pass
+Spaces are supported
+
+
+X'F1'
+Pass
+Valid hex is accepted
+
+
+X'F1A0'
+Pass
+Multiple bytes are accepted
+
+
+X'F'
+Fail
+Odd hex length isn't checked
+
+
+X'G1'
+Fail
+Hexadecimal characters aren't checked
+
+
+C'EOF
+Pass
+Existing quote detection works
+
+
+X'F1
+Pass
+Existing quote detection works
+
+
+Z'F1'
+Fail
+Unsupported prefixes aren't rejected
+
+
+The parser needs three additional checks:
+
+The prefix must be C or X.
+An X constant must contain only hexadecimal characters (0–9, A–F).
+An X constant must contain an even number of hexadecimal digits.
+
+2. Implement the validation — without unrelated changes
+Give Antigravity this prompt:
+Implement the missing BYTE constant validation in my SIC/XE assembler.
+Context
+The test-first stage is complete. In test/test_parser.py, three new tests currently fail:
+
+X'F': odd number of hexadecimal digits accepted.
+X'G1': invalid hexadecimal character accepted.
+Z'F1': unsupported constant prefix accepted.
+
+The following tests already pass and must continue passing:
+
+C'EOF'
+C'HELLO WORLD'
+X'F1'
+X'F1A0'
+Missing closing quote tests for C and X constants.
+
+1. Inspect before editing
+
+Inspect the existing BYTE parsing and validation flow in src/parser.py.
+Identify the smallest appropriate place to validate BYTE operands.
+Reuse existing parser structures and error-reporting conventions.
+
+2. Implement only these rules
+For BYTE operands:
+Character constants
+
+Accept the C'...' form.
+Preserve spaces and the existing handling of character contents.
+
+Hexadecimal constants
+
+Accept the X'...' form.
+Require only hexadecimal digits: 0–9, A–F, a–f.
+Require a nonzero, even number of hexadecimal digits.
+
+Unsupported types
+
+Reject prefixes other than C or X.
+
+Quotes
+
+Preserve the existing missing-closing-quote detection. Avoid adding duplicate errors for the same malformed operand.
+
+3. Restrictions
+
+Modify only src/parser.py.
+Do not modify the tests.
+Do not change OPTAB, REGTAB, SYMTAB, or other modules.
+Do not refactor unrelated parser functions.
+Do not change valid BYTE operand representations.
+
+4. Verification
+Run the parser tests and then the full test suite.
+Report:
+
+The exact function modified.
+The validation rules implemented.
+Parser test results.
+Full test suite results.
+Files modified.
+Any remaining BYTE validation limitations.
+
+Do not proceed to label validation or Pass 1 yet.
+3. What success should look like
+After implementation, the three previously failing tests should pass, and the existing tests should remain unaffected.
+Your expected parser result is 62 passed, 0 failed, assuming the previous 59-pass, 3-failure baseline is unchanged.
+One important detail: we are requiring at least one byte for a hexadecimal constant. That means X'' should also be rejected.
+Once Antigravity gives you its report, send it here and we'll review it before moving on to label validation. 
+Next step:
+
+You:
+#should i commit and what would the message be  1. Exact Functions Modified in src/parser.py
+A. Added _validate_byte_operand(operand: str) -> List[str]
+Inserted directly before parse_line() to validate the constant prefix and content structure:
+python
+def _validate_byte_operand(operand: str) -> List[str]:
+"""
+    Validates a BYTE directive operand.
+    Supported forms:
+    - C'...' : Character constant (any characters, preserves spaces).
+    - X'...' : Hexadecimal constant (must contain an even number of valid hex digits).
+    Rejects unsupported prefixes (e.g. Z'...') and malformed constants.
+    """
+    errors = []
+    trimmed = operand.strip()
+# If quotes are unbalanced, _analyze_addressing already flagged an unclosed quote error
+if trimmed.count("'") % 2 != 0:
+return errors
+# Check for prefix'content' structure
+match = re.fullmatch(r"([A-Za-z])'(.*)'", trimmed)
+if not match:
+        errors.append(
+f"Invalid BYTE constant format: '{operand}'. Expected C'...' or X'...'."
+)
+return errors
+    prefix = match.group(1).upper()
+    content = match.group(2)
+if prefix not in ("C", "X"):
+        errors.append(
+f"Unsupported constant type '{match.group(1)}' in BYTE operand '{operand}'. "
+"Supported types are C (character) or X (hexadecimal)."
+)
+return errors
+if prefix == "X":
+if len(content) == 0:
+            errors.append(f"Invalid BYTE hexadecimal constant '{operand}': content cannot be empty.")
+elif len(content) % 2 != 0:
+            errors.append(
+f"Invalid BYTE hexadecimal constant '{operand}': must contain an even number of hex digits (found {len(content)})."
+)
+elif not re.fullmatch(r"[0-9A-Fa-f]+", content):
+            errors.append(
+f"Invalid BYTE hexadecimal constant '{operand}': contains invalid hexadecimal character(s)."
+)
+elif prefix == "C":
+if len(content) == 0:
+            errors.append(f"Invalid BYTE character constant '{operand}': content cannot be empty.")
+return errors
+B. Updated parse_line() (Directive Verification Section)
+Hooked _validate_byte_operand() into the directive handling block when base_mnemonic == "BYTE":
+python
+elif is_directive_flag and base_mnemonic:
+        dir_info = get_directive_info(base_mnemonic)
+if dir_info:
+            has_op = dir_info.get("has_operand", False)
+if base_mnemonic in ("NOBASE", "LTORG") and operand is not None:
+                errors.append(f"Directive '{base_mnemonic}' does not accept an operand, but found '{operand}'.")
+elif has_op and operand is None and base_mnemonic != "END":
+                errors.append(f"Directive '{base_mnemonic}' requires an operand.")
+elif base_mnemonic == "BYTE" and operand is not None:
+                byte_errors = _validate_byte_operand(operand)
+                errors.extend(byte_errors)
+
+2. Validation Rules Implemented
+
+Prefix Validation: Only C and X (case-insensitive) are accepted. Any other prefix (such as Z'F1') produces: Unsupported constant type '<prefix>' in BYTE operand '<operand>'...
+Hexadecimal Constants (X'...'):      
+Must contain only hexadecimal digits (0–9, A–F, a–f).
+Must contain an even number of digits (2, 4, 6, \dots).
+Must not be empty (X'').
+
+
+Character Constants (C'...'):      
+Preserves inner spaces and arbitrary characters (e.g. C'HELLO WORLD').
+Must not be empty (C'').
+
+
+No Duplicate Quote Errors:      
+If a quote is unclosed (e.g. C'EOF or X'F1), _analyze_addressing() flags it first. _validate_byte_operand() detects the odd quote count and returns without generating redundant errors.
+
+
+
+
+3. Test Results
+A. Parser Test Suite (test_parser.py)
+text
+======================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE SOURCE CODE PARSER
+======================================================================
+--- Test Group 1: Lines With and Without Labels ---
+  [PASS] All 3 tests passed
+--- Test Group 2: Extended Instructions (+JSUB, +STX) ---
+  [PASS] All 3 tests passed
+--- Test Group 3: Addressing Modes Detection ---
+  [PASS] All 11 tests passed
+--- Test Group 4: All 9 Assembler Directives ---
+  [PASS] All 9 tests passed
+--- Test Group 5: Comments and Blank Lines ---
+  [PASS] All 4 tests passed
+--- Test Group 6: Error Detection and Malformed Lines ---
+  [PASS] All 18 tests passed (including register & boundary tests)
+--- BYTE Constant Validation Tests ---
+  [PASS] Valid BYTE character constant (C'EOF')
+  [PASS] Valid BYTE character constant with spaces (C'HELLO WORLD')
+  [PASS] Valid BYTE hexadecimal constant 1 byte (X'F1')
+  [PASS] Valid BYTE hexadecimal constant 2 bytes (X'F1A0')
+  [PASS] Rejected BYTE with odd number of hex digits (X'F')
+  [PASS] Rejected BYTE with invalid hex character (X'G1')
+  [PASS] Rejected BYTE with missing closing quote (C'EOF)
+  [PASS] Rejected BYTE with missing closing quote (X'F1)
+  [PASS] Rejected BYTE with unsupported constant type (Z'F1')
+--- Test Group 7: Full Program Parsing ---
+  [PASS] Full 19-line sample program parsed without errors
+======================================================================
+FINAL RESULT: 62 PASSED, 0 FAILED
+======================================================================
+B. Full Test Suite Summary Across Project
+
+test_parser.py: 62/62 PASSED
+test_optable.py: 53/53 PASSED
+test_directives.py: 10/10 PASSED
+test_symtab.py: 26/26 PASSED
+
+Total: 151 tests passed, 0 failures.
+
+4. Files Modified
+
+src/parser.py (only file modified).
+
+
+5. Remaining BYTE Validation Considerations
+
+Escaped Quotes: In standard Beck SIC/XE, literal single quotes inside character constants (e.g., C'''' or C'\'') are not defined or required. If needed in extended specifications, escape handling could be added.
+Maximum Constant Length: The parser currently allows arbitrary length for valid C'...' or X'...' constants. Length splitting for Text records (e.g. maximum 30 bytes / 0x1E per record) will naturally be managed in Pass 2.
+
+ChatGPT:
+Yes — I recommend committing this change. It is a clean, isolated increment, and all 151 reported tests pass.
+Ready to commit
+1. Suggested commit message
+Add BYTE constant validation to parser
+
+Add validation for BYTE character and hexadecimal constants.
+Reject unsupported constant prefixes.
+Validate hexadecimal characters and even digit counts.
+Reject empty BYTE constants.
+Preserve existing unclosed-quote error handling.
+Add BYTE validation tests for valid and invalid operands.
+
+Files included:
+
+src/parser.py — validation implementation.
+test/test_parser.py — BYTE validation tests.
+
+Note: Your report says only src/parser.py was modified in the implementation stage, but the tests were added earlier. Make sure both files are included in this commit if they are still uncommitted.
+Your course requires commit messages to be your own work, so use this as a reference and adapt it in your own words.
+2. One small technical observation
+The validation checks hexadecimal length before checking whether all characters are hexadecimal. That's acceptable for the current tests, although a value such as X'G' will report an odd-length error rather than an invalid-character error. It is not a reason to delay this commit.
+3. After committing
+Your progress is now:
+
+Done OPTAB and register definitions
+Done Directives
+Done Parser and Format 2 validation
+Done BYTE constant validation
+Next Label validation
+Upcoming LITTAB and Pass 1
+
+Once you've committed, we can start the next increment with tests for invalid labels, again without changing production code first.
+
+You:
+I've committed the BYTE constant validation. Let's continue my SIC/XE assembler project by adding invalid and valid label validation tests first, without changing production code.
+
+ChatGPT:
+Great! Now we'll move to label identifier validation, keeping the same test-first process.
+Before writing tests, there's one important detail: the project guide does not establish a specific maximum label length in the requirements we've reviewed. The earlier code review suggested six characters, but treated that as a recommendation rather than a confirmed project rule. So we won't add a six-character limit to our tests yet. 
+Step 1 — Decide what labels should be accepted
+We'll start with these rules:
+
+
+
+Rule
+Example
+Expected
+
+
+
+Starts with a letter
+LOOP
+Valid
+
+
+Contains letters and digits
+LOOP1
+Valid
+
+
+Mixed-case identifier
+LoopA
+Valid
+
+
+Starts with a digit
+1LOOP
+Invalid
+
+
+Contains arithmetic punctuation
+LOOP+1
+Invalid
+
+
+Contains a comma
+BUFFER,X
+Invalid
+
+
+Uses an instruction mnemonic as a label
+LDA
+Invalid
+
+
+Uses a directive name as a label
+START
+Invalid
+
+
+We'll avoid testing maximum length until we confirm the exact rule from your course materials.
+Step 2 — Add tests only
+Give Antigravity this prompt:
+We are continuing my SIC/XE assembler project. I want to add label identifier validation tests using a test-first approach.
+Important: Do not modify any production code. Only modify test/test_parser.py.
+1. Inspect the existing parser
+
+Read src/parser.py and understand how it identifies labels, operations, and operands.
+Check how existing parser tests construct source lines.
+Identify how the parser distinguishes a label from an instruction mnemonic.
+Do not assume a new parsing format or change existing parsing behavior.
+
+2. Add valid label tests
+Add focused tests confirming these labels are accepted:
+
+LOOP
+LOOP1
+LoopA
+BUFFER
+
+Use valid instructions after the labels, following the existing parser test conventions.
+3. Add invalid label tests
+Add focused tests for these cases:
+
+1LOOP LDA FIVE — label starts with a digit.
+LOOP+1 LDA FIVE — label contains an unsupported character.
+BUFFER,X LDA FIVE — label contains a comma.
+START START 1000 — directive name used as a label.
+LDA LDA FIVE — instruction mnemonic used as a label, if this can be represented unambiguously using the existing parser's line format.
+
+For each invalid case:
+
+Assert that the parsed line is marked invalid.
+Assert that an appropriate label-related error is reported.
+If a case cannot be represented unambiguously because of the parser's existing syntax, explain why rather than writing a misleading test.
+
+4. Important restrictions
+
+Modify only test/test_parser.py.
+Do not modify src/parser.py or any other production file.
+Do not refactor existing tests.
+Do not impose a six-character maximum label length. We have not confirmed that as a mandatory project rule.
+Keep the tests focused on label validation, not unrelated operand validation.
+
+5. Run tests
+Run:
+
+The parser test suite.
+The full existing test suite.
+
+Report:
+
+New tests added.
+Which tests passed and failed.
+Exact failure reasons.
+Files modified.
+
+Do not implement label validation yet.
+Step 3 — What we'll do next
+Some new tests may fail because the parser currently accepts invalid labels. That's expected.
+Send me Antigravity's report before making any production changes. We'll check that the tests genuinely test labels rather than accidentally testing a parsing ambiguity.
+Our next step will be .
+
+You:
+I have added the label identifier validation tests to test/test_parser.py following the test-first (TDD) approach. No production code was modified.
+
+1. Test Suite Results
+test_parser.py Execution
+text
+======================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE SOURCE CODE PARSER
+======================================================================
+...
+--- Label Identifier Validation Tests ---
+  [PASS] Valid label (LOOP)
+  [PASS] Valid label with alphanumeric suffix (LOOP1)
+  [PASS] Valid mixed-case label (LoopA)
+  [PASS] Valid standard label (BUFFER)
+  [FAIL] Rejected label starting with digit (1LOOP) - is_valid=True, errors=[]
+  [FAIL] Rejected label with special character (LOOP+1) - is_valid=True, errors=[]
+  [FAIL] Rejected label with comma (BUFFER,X) - is_valid=True, errors=[]
+  [FAIL] Rejected directive name used as label (START) - is_valid=True, errors=[]
+  [FAIL] Rejected instruction mnemonic used as label (LDA) - is_valid=True, errors=[]
+...
+======================================================================
+FINAL RESULT: 66 PASSED, 5 FAILED
+======================================================================
+Other Test Suites
+
+test/test_directives.py: 10 PASSED, 0 FAILED
+test/test_optable.py: 53 PASSED, 0 FAILED
+test/test_symtab.py: 26 PASSED, 0 FAILED
+
+
+2. Status of New Label Validation Tests
+
+
+
+Test Case
+Source Line
+Expected Behavior
+Actual Behavior
+Result
+
+
+
+LOOP
+LOOP    LDA  FIVE
+Valid label accepted
+is_valid=True, label='LOOP'
+PASS
+
+
+LOOP1
+LOOP1   J    LOOP
+Alphanumeric suffix accepted
+is_valid=True, label='LOOP1'
+PASS
+
+
+LoopA
+LoopA   STL  RETADR
+Mixed-case accepted
+is_valid=True, label='LoopA'
+PASS
+
+
+BUFFER
+BUFFER  RESB 4096
+Standard label accepted
+is_valid=True, label='BUFFER'
+PASS
+
+
+1LOOP
+1LOOP   LDA  FIVE
+Reject (starts with digit)
+is_valid=True, errors=[]
+FAIL (Expected)
+
+
+LOOP+1
+LOOP+1  LDA  FIVE
+Reject (contains +)
+is_valid=True, errors=[]
+FAIL (Expected)
+
+
+BUFFER,X
+BUFFER,X LDA FIVE
+Reject (contains ,)
+is_valid=True, errors=[]
+FAIL (Expected)
+
+
+START
+START   START 1000
+Reject (directive name)
+is_valid=True, errors=[]
+FAIL (Expected)
+
+
+LDA
+LDA     LDA  FIVE
+Reject (mnemonic name)
+is_valid=True, errors=[]
+FAIL (Expected)
+
+
+
+3. Failure Analysis
+All 5 test failures are specifically caused by the absence of label validation in src/parser.py:
+
+The parser extracts tokens[0] as the label whenever column 0 has non-whitespace characters, but currently performs no validation against label syntax or reserved names (directives and instruction mnemonics).
+Consequently, 1LOOP, LOOP+1, BUFFER,X, START, and LDA are parsed with is_valid=True and errors=[].
+No maximum length constraint was imposed in the tests.
+
+
+4. Files Modified
+Only one file was modified:
+
+test/test_parser.py
+
+No production files (src/parser.py, src/optable.py, src/regsetertable.py, src/directives.py, src/symtab.py) were modified.
+We are ready to implement the label validation logic in src/parser.py whenever you are ready.
+
+ChatGPT:
+Perfect. This is a good TDD result: all four valid labels pass, and all five invalid labels fail for the exact reason we expected.
+Tests added successfully
+1. What we've established
+Your parser currently extracts a label but doesn't validate it.
+We now need to enforce three rules:
+
+Identifier syntax: A label must start with an English letter and contain only letters or digits.
+Reserved names: A label cannot be an existing instruction mnemonic or assembler directive.
+Case-insensitive checking: LDA, lda, and Lda should all be treated as the same reserved mnemonic.
+
+For now, we'll keep the six-character limit out of scope.
+2. Implementation prompt for Antigravity
+This time, allow changes to src/parser.py only.
+Implement label identifier validation in my SIC/XE assembler.
+We have already added test-first validation tests in test/test_parser.py.
+1. Inspect existing code
+Before editing:
+
+Inspect how parse_line() identifies and extracts labels.
+Inspect how OPTAB and directives are represented and queried.
+Check the existing error-reporting conventions.
+Reuse the existing tables and helper functions rather than duplicating their contents.
+
+2. Implement label validation
+Add a small helper function if appropriate, or integrate the validation into the existing parsing flow.
+Apply these rules:
+A. Identifier syntax
+
+A label must start with an English letter (A-Z or a-z).
+Remaining characters must be letters or digits.
+Reject labels such as 1LOOP, LOOP+1, and BUFFER,X.
+
+B. Reserved names
+
+Reject labels matching an existing OPTAB mnemonic.
+Reject labels matching an existing assembler directive.
+Comparisons must be case-insensitive.
+Reuse OPTAB and the directive lookup functions. Do not create another hardcoded list.
+
+C. Preserve valid labels
+
+Accept LOOP, LOOP1, LoopA, and BUFFER.
+Preserve the original label text in the ParsedLine object.
+Do not impose a six-character maximum.
+
+3. Important restrictions
+
+Modify only src/parser.py.
+Do not modify test/test_parser.py.
+Do not modify OPTAB, REGTAB, directives.py, SYMTAB, or other modules.
+Do not change how unlabeled instructions, comments, blank lines, or operands are parsed.
+Do not refactor unrelated code.
+Avoid generating duplicate errors for one invalid label.
+
+4. Verify the implementation
+Run:
+
+The parser test suite.
+The complete project test suite.
+
+Report:
+
+Exact functions modified or added.
+How label syntax is checked.
+How reserved names are detected.
+Parser test results.
+Full regression test results.
+Files modified.
+
+Do not proceed to LITTAB or Pass 1 yet.
+3. What results should we expect?
+Your parser currently reports 66 passed and 5 failed.
+After implementation, the expected result is:
+
+  
+    **Parser tests**
+    
+  
+  
+    **Other tests**
+    
+  
+  
+  
+    **Expected total**
+    
+  
+  Assuming no additional tests or failures are introduced.
+One important point: rejecting reserved names is a project validation rule we're adding based on the earlier code review, not a reason to change how the parser recognizes ordinary unlabeled instructions.
+Send me Antigravity's implementation report when it's finished. We'll review it before deciding whether to commit.
+
+You:
+so what should i do now
+
+ChatGPT:
+You're currently at the label validation stage. The next thing is to finish and commit it before moving forward.
+Step 1 — Check Antigravity's label implementation
+If Antigravity has finished implementing the label validation, ask it to report:
+
+Which files it changed.
+What validation rules it added.
+Whether it rejects 1LOOP, LOOP+1, BUFFER,X, START, and LDA as labels.
+Whether it still accepts valid labels such as LOOP, LOOP1, LoopA, and BUFFER.
+The results of the parser tests and the full test suite.
+
+Don't start another feature until we've reviewed this.
+Step 2 — Commit the label validation
+If the implementation and tests are correct, commit both:
+
+src/parser.py
+test/test_parser.py
+
+A possible commit title is:
+Add label validation to parser
+Write or adapt the commit message in your own words, as required by your project guidelines.
+Step 3 — Move on to the next major component
+After committing, we'll start implementing the Literal Table (LITTAB).
+
+  **Our next milestones**  
+    Finish and commit label validation.
+    Implement and test LITTAB.
+    Implement Pass 1 — assign addresses and build SYMTAB/LITTAB.
+    Implement Pass 2 — generate machine code and object records.
+    Build the CLI and complete final testing/documentation.
+  
+For now: send me Antigravity's report for the label validation implementation, and we'll review it together before committing.
+
+You:
+i commited what next
+
+ChatGPT:
+Great! Now that label validation is committed, we're ready to move to the next component: LITTAB (Literal Table).
+This is an important step because Pass 1 needs LITTAB to keep track of literals and allocate memory for them.
+Step 1 — Understand what LITTAB does
+In SIC/XE, a literal is a constant written directly in an instruction, for example:
+        LDA =C'EOF'
+        LDX =X'05'
+
+Unlike a normal symbol such as BUFFER, a literal tells the assembler to create storage containing its value.
+LITTAB keeps track of:
+
+
+
+Literal
+Value
+Length
+
+
+
+=C'EOF'
+EOF
+3 bytes
+
+
+=X'05'
+05
+1 byte
+
+
+=X'F1A0'
+F1A0
+2 bytes
+
+
+It also tracks each literal's memory address once allocated.
+Why do we need it?
+Consider this:
+        LDA =C'EOF'
+        LDX =C'EOF'
+        LTORG
+
+The assembler should allocate storage for =C'EOF' only once, even though it appears twice.
+LTORG tells the assembler to allocate pending literals at the current location. Any remaining literals are allocated at END.
+These are requirements from your project guide. 
+Step 2 — Decide how we handle duplicates
+For our first implementation, I recommend:
+
+Identical literal spellings are stored only once.
+Each literal has a value, length, and eventually an address.
+New literals remain pending until allocated.
+Once allocated, a literal is no longer pending.
+
+We don't need to reuse differently spelled literals that happen to have the same value. The project guide makes that optional.
+Step 3 — Start with tests, not production code
+Before implementing LITTAB, let's write tests for:
+
+Adding a character literal.
+Adding a hexadecimal literal.
+Detecting and reusing an identical literal.
+Storing the correct literal length.
+Retrieving a literal.
+Listing pending literals.
+Assigning addresses and removing allocated literals from the pending list.
+
+Next task Create test/test_littab.py with tests only. Do not modify production code yet.
+One design question before we start: are you happy with reusing only identical literal spellings for now?
+
+You:
+tell me the prmpt
+
+ChatGPT:
+Copy this prompt into Antigravity:
+We are starting the LITTAB (Literal Table) component of my SIC/XE assembler project.
+IMPORTANT: This is a test-first step. Do not implement or modify any production code yet.
+1. Inspect the existing project
+
+Review the current project structure.
+Check how symtab.py and its tests are organized.
+Review the existing coding and testing conventions.
+Check how literals are currently represented in parser.py and ParsedLine.
+
+2. Create the tests
+Create a new file:
+test/test_littab.py
+Write tests covering these behaviors:
+
+Adding a character literal, such as =C'EOF'.
+Adding a hexadecimal literal, such as =X'05'.
+Adding the same literal twice should not create duplicate entries.
+Correctly calculating literal lengths:
+=C'EOF' → 3 bytes.
+=X'05' → 1 byte.
+=X'F1A0' → 2 bytes.
+
+
+Retrieving a literal by its name.
+Returning all pending (unallocated) literals.
+Assigning an address to a literal.
+Ensuring an allocated literal is no longer pending.
+
+3. Important design rules
+
+For now, only identical literal spellings need to be reused.
+Do not implement literal pools or LTORG/END integration yet.
+Do not modify src/ or any existing production files.
+Do not modify existing tests.
+Keep tests independent and clearly named.
+Follow the project's existing testing framework.
+
+4. Run the tests
+Run the new test file and report:
+
+Which tests pass.
+Which tests fail.
+Why each failure occurs.
+Confirm that no production files were modified.
+
+Stop after completing the tests. Do not implement LITTAB yet.
+Once Antigravity finishes, send me its report. We'll review the tests before implementing the actual Literal Table.
+
+You:
+All existing tests are unaffected. Here's the full report:
+
+1. New File Created
+test/test_littab.py — 8 test groups covering all required behaviors.
+
+2. test_littab.py Results
+DEVELOPMENTAL TEST SUITE: SIC/XE LITERAL TABLE (LITTAB)
+  [FAIL] Cannot import LiteralTable from src/littab.py
+         All tests will be skipped until the module is created.
+FINAL RESULT: 0 PASSED, 1 FAILED (import error)
+The file fails at the import guard — src/littab.py does not exist yet. All 8 test groups are written and waiting, but none execute until the module is created.
+
+3. Test Groups Written (all blocked by import failure)
+
+
+
+#
+Group
+What is tested
+
+
+
+1
+Adding =C'EOF'
+add() returns a LiteralEntry; name stored as-is; table size = 1
+
+
+2
+Adding =X'05'
+Same contract for hex literals
+
+
+3
+Duplicate detection
+Adding the same spelling twice keeps table size = 1; still returns the entry
+
+
+4
+Length calculation
+=C'EOF' → 3, =X'05' → 1, =X'F1A0' → 2
+
+
+5
+Retrieval by name
+get("=C'EOF'") returns entry; get("=C'MISSING'") returns None
+
+
+6
+All initially pending
+get_pending() returns a list; all 3 added literals appear in it
+
+
+7
+Assign address
+assign_address("=C'EOF'", 0x2000) sets entry.address
+
+
+8
+Allocated no longer pending
+After assignment, entry disappears from get_pending(); unallocated entry remains
+
+
+
+4. Interface Expected by the Tests
+When you implement src/littab.py, it must expose:
+python
+class LiteralEntry:
+    name: str          # full spelling e.g. "=C'EOF'"
+    length: int        # bytes: len(content) for C, len(content)//2 for X
+    address: int|None  # None until assign_address() is called
+class LiteralTable:
+def add(name: str) -> LiteralEntry: ...       # deduplicates by name
+def get(name: str) -> LiteralEntry|None: ...  # lookup by exact spelling
+def get_pending() -> list[LiteralEntry]: ...  # entries with address=None
+def assign_address(name: str, address: int) -> None: ...
+def __len__() -> int: ...
+
+5. Existing Test Suites — No Regressions
+
+
+
+Suite
+Result
+
+
+
+test_parser.py
+66 PASSED, 5 FAILED (same 5 expected TDD label-validation failures, unchanged)
+
+
+test_optable.py
+53 PASSED, 0 FAILED
+
+
+test_symtab.py
+26 PASSED, 0 FAILED
+
+
+test_directives.py
+15 PASSED, 0 FAILED
+
+
+No production files were modified.
+
+ChatGPT:
+Good. The LITTAB tests have been created, and the production code has not been touched. The import failure is expected because src/littab.py doesn't exist yet.
+There is one thing to investigate: Antigravity reports 5 failing parser tests, even though label validation was previously committed. We should check whether these are genuinely unchanged failures or whether the test run is using outdated code.
+Next step: Implement LITTAB
+Give Antigravity this prompt:
+We are now implementing the Literal Table (LITTAB) for my SIC/XE assembler.
+1. Inspect before implementing
+
+Read test/test_littab.py carefully.
+Review src/symtab.py to understand the existing project style.
+Review src/parser.py to understand how literal operands are represented.
+Follow the interface and behavior expected by the existing LITTAB tests.
+
+2. Create src/littab.py
+Implement:
+LiteralEntry
+
+name: Full literal spelling, e.g. =C'EOF'.
+length: Number of bytes occupied by the literal.
+address: Integer address, initially None.
+
+LiteralTable
+
+add(name): Add a literal and return its entry. If the exact same spelling already exists, return the existing entry instead of creating a duplicate.
+get(name): Retrieve an entry by its exact spelling. Return None if it doesn't exist.
+get_pending(): Return all entries whose address is still None.
+assign_address(name, address): Assign the address to an existing literal.
+__len__(): Return the number of unique literals.
+
+3. Literal length rules
+
+=C'EOF' → 3 bytes.
+=X'05' → 1 byte.
+=X'F1A0' → 2 bytes.
+
+Use the existing parser validation rules where appropriate. Do not silently accept malformed literals.
+4. Restrictions
+
+Modify only src/littab.py.
+Do not modify parser.py, symtab.py, OPTAB, or existing tests.
+Do not integrate LTORG or END yet.
+Do not implement Pass 1 or Pass 2 yet.
+Keep the implementation small and understandable.
+
+5. Testing
+Run:
+
+test/test_littab.py
+The complete existing test suite.
+
+Report the exact results and every modified file. Do not change tests just to make them pass.
+Stop after implementing and testing LITTAB.
+One important note: Your report shows five parser failures. After this implementation, we'll investigate those separately rather than ignoring them.
+Once Antigravity finishes, send me its report and we'll review the implementation before committing.
+
+You:
+Let me read the remaining parts of parser.py before writing anything.
+Everything is clean. Here's the full report:
+
+1. File Created
+src/littab.py — new file, 237 lines.
+No other file was modified.
+
+2. test_littab.py Results — 26 PASSED, 0 FAILED
+--- Test 1: Adding a Character Literal (=C'EOF') ---
+  [PASS] add() returns a LiteralEntry object
+  [PASS] returned object is a LiteralEntry instance
+  [PASS] entry.name is "=C'EOF'"
+  [PASS] table size is 1 after adding one literal
+--- Test 2: Adding a Hexadecimal Literal (=X'05') ---
+  [PASS] add() returns a LiteralEntry for hex literal
+  [PASS] entry.name is "=X'05'"
+  [PASS] table size is 1 after adding one hex literal
+--- Test 3: Duplicate Literal Reuse ---
+  [PASS] table size remains 1 after duplicate add
+  [PASS] second add() call still returns an entry (not None)
+  [PASS] returned entry for duplicate has the correct name
+--- Test 4: Literal Length Calculation ---
+  [PASS] =C'EOF' length is 3 bytes
+  [PASS] =X'05' length is 1 byte
+  [PASS] =X'F1A0' length is 2 bytes
+--- Test 5: Retrieving a Literal by Name ---
+  [PASS] get() returns an entry for a known literal
+  [PASS] retrieved entry has correct name
+  [PASS] get() returns None for an unknown literal
+--- Test 6: Pending (Unallocated) Literals ---
+  [PASS] get_pending() returns a list
+  [PASS] all 3 added literals are initially pending
+  [PASS] =C'EOF', =X'05', =X'F1A0' all in pending list
+--- Test 7: Assigning an Address ---
+  [PASS] get() still returns entry after assignment
+  [PASS] entry.address is 0x2000 after assignment
+--- Test 8: Allocated Literal is No Longer Pending ---
+  [PASS] =X'05' remains in pending list
+  [PASS] =C'EOF' is NOT in pending list after assignment
+  [PASS] only 1 literal is pending after one allocation
+
+3. Full Existing Suite — No Regressions
+
+
+
+Suite
+Result
+
+
+
+test_littab.py
+26 PASSED, 0 FAILED ✅
+
+
+test_parser.py
+66 PASSED, 5 FAILED (same 5 expected TDD label-validation failures, unchanged)
+
+
+test_optable.py
+53 PASSED, 0 FAILED ✅
+
+
+test_symtab.py
+26 PASSED, 0 FAILED ✅
+
+
+test_directives.py
+15 PASSED, 0 FAILED ✅
+
+
+
+4. Implementation Design Summary
+_compute_length(name) — module-private helper using re.fullmatch to parse =<prefix>'<content>', then:
+
+C prefix → len(content) bytes; rejects empty content.
+X prefix → len(content) // 2 bytes; rejects empty, odd digit count, and non-hex characters. Raises ValueError for all malformed inputs.
+
+LiteralEntry — @dataclass with name, length, address=None. Provides is_allocated(), get_hex_address(), and to_dict() following the same pattern as SymbolEntry in symtab.py.
+LiteralTable — insertion-ordered dict keyed on exact spelling. add() returns the existing entry on duplicates without touching it; assign_address() raises KeyError for unknown names; get_pending() filters by address is None.
+
+ChatGPT:
+Excellent! Your LITTAB implementation is now passing all 26 LITTAB checks, and Antigravity reports that no production files other than src/littab.py were modified.
+You've completed the first version of the Literal Table. Before committing, though, I want to check two things.
+1. Review the implementation
+The implementation is 237 lines, which seems quite large for this component. That doesn't automatically mean it's wrong, but we should make sure it isn't unnecessarily complicated.
+Give Antigravity this prompt:
+Review the newly implemented src/littab.py without modifying any files.
+Check the following:
+
+Does the implementation correctly calculate character and hexadecimal literal lengths?
+Does it reject malformed literals?
+Does adding an identical literal return the existing entry without creating a duplicate?
+Does get_pending() correctly identify unallocated literals?
+Does assign_address() behave correctly for existing and unknown literals?
+Are addresses stored as integers?
+Are there unnecessary methods, abstractions, or duplicated logic that could make the implementation simpler?
+Does the implementation follow the style and design of src/symtab.py?
+
+Also inspect test/test_littab.py and identify any important missing tests.
+Do not modify any files. Give me a review with specific findings and recommendations.
+2. Investigate the parser failures
+One thing concerns me: the report still says:
+test_parser.py — 66 PASSED, 5 FAILED
+Those five failures were previously associated with label validation. Since you've already implemented and committed label validation, we shouldn't automatically treat them as expected.
+We need to identify exactly which tests are failing.
+Where we are
+
+  
+    **LITTAB implementation**
+    26 passed
+  
+  
+    **Existing parser tests**
+    5 failures to investigate
+  
+  
+  **Next milestone:** Review LITTAB, investigate parser failures, then commit LITTAB.
+After that, we'll move to Pass 1, where LITTAB and SYMTAB start working together with LOCCTR. That's where your assembler begins assigning actual memory addresses.
+
+You:
+📎 [Attached file: Pasted markdown.md — MD, 15 KB]
+
+ChatGPT:
+I reviewed Antigravity's report. Overall, your LITTAB implementation looks good, and I don't see a reason to rewrite it.
+There are, however, a few things worth improving before we move on.
+1. What is already correct?
+Good implementation
+
+Character and hexadecimal literal lengths are calculated correctly.
+Malformed literals are rejected.
+Duplicate literals reuse the same entry.
+Pending literals are tracked correctly.
+Addresses are stored as integers.
+The implementation follows the structure of your symtab.py.
+The implementation is ready to be used by Pass 1, subject to the small improvements below.
+
+2. What should we improve?
+I recommend adding tests for these cases:
+
+
+
+Test
+Priority
+
+
+
+Reject malformed literals
+High
+
+
+Assign address to unknown literal
+High
+
+
+Reject negative addresses
+Medium
+
+
+Reject non-integer addresses
+Medium
+
+
+Verify duplicate entries are the same object
+Medium
+
+
+Verify get_all() and in operator
+Low
+
+
+One additional issue: assign_address() currently allows an already allocated literal to receive a different address. We should prevent accidental reassignment because a literal should only be allocated once.
+3. Next task: Add LITTAB boundary tests
+Give Antigravity this prompt:
+We need to strengthen the tests for our SIC/XE Literal Table before committing it.
+This is a test-only task.
+1. Modify test/test_littab.py
+Add tests for:
+Malformed literals
+
+=Z'FF' should raise ValueError.
+=X'F' should raise ValueError.
+C'EOF' should raise ValueError.
+=X'G1' should raise ValueError.
+
+Address validation
+
+Assigning an address to an unknown literal should raise KeyError.
+Assigning a negative address should raise ValueError.
+Assigning a non-integer address should raise TypeError.
+Confirm that an assigned address is an integer.
+
+Additional behavior
+
+Adding an identical literal twice should return the exact same object (use is).
+An empty LiteralTable should return an empty list from get_pending().
+Test the in operator.
+Test get_all().
+Test a single-character literal such as =C'A', whose length should be 1.
+
+2. Important restrictions
+
+Modify only test/test_littab.py.
+Do not modify src/littab.py or any other production code.
+Do not change existing tests to hide failures.
+
+3. Run tests
+Run the LITTAB tests and report:
+
+Number of passed tests.
+Number of failed tests.
+Exact failing test names.
+Confirmation that production code was not modified.
+
+Stop after completing the tests.
+4. What happens after that?
+We'll follow the same process:
+
+Run the new tests.
+Fix any genuine implementation problems.
+Run the full test suite.
+Commit LITTAB.
+Begin Pass 1.
+
+Why Pass 1 next? Because this is where the components you've built finally work together: Parser, OPTAB, SYMTAB, LITTAB, and LOCCTR.
+We're getting close to the most important part of the assembler.
+
+If you want, I can:
+
+Review the LITTAB implementation for correctness and style
+Add boundary tests for malformed literals and address validation
+Investigate the 5 failing parser tests from previous runs

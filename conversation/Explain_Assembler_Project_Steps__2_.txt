@@ -1,0 +1,1484 @@
+Explain Assembler Project Steps (2)
+===================================
+
+ChatGPT:
+You deserve it! 😂 You've made good progress on your SIC/XE project today.
+When you come back, we'll pick up exactly where we stopped: Pass 1 — LOCCTR, SYMTAB, LITTAB and memory address assignment.
+Enjoy your break, and don't worry about the project for now. You've got this! 💙
+
+You:
+im back
+
+ChatGPT:
+Welcome back! 😄 Hope you enjoyed your break.
+Let's continue right where we stopped. We've finished the parser stage, and our next major milestone is Pass 1 of the SIC/XE assembler.
+We'll take it step by step, just like before. No rushing and no blindly copying code.
+First, one question: Did you already ask Antigravity to implement Pass 1, or should we start by planning it together?
+
+If you implemented it, we'll review what it created.
+If not, we'll break Pass 1 into small tasks and build it together.
+
+Let's get back to it! 🚀
+
+You:
+lets go
+
+ChatGPT:
+Let's go! 🚀 We're starting Pass 1.
+Before we write anything, I want you to understand what we're building and why. We'll do it in small stages so you can explain every part of your university project.
+Step 1 — Understand Pass 1
+Your assembler has two main passes:
+
+Pass 1: Figures out where everything belongs in memory.
+Pass 2: Uses those addresses to generate machine code and object records.
+
+Think of Pass 1 as preparing a map of your program.
+What Pass 1 needs to do
+
+  
+    
+      **Initialize LOCCTR**  Start the location counter using the address specified by `START`.
+</list-item>
+<list-item>
+  **Assign addresses**
+
+  Go through each parsed source line and determine its memory address.
+</list-item>
+<list-item>
+  **Build SYMTAB**
+
+  Store every label and the address where it is defined.
+</list-item>
+<list-item>
+  **Calculate instruction and directive sizes**
+
+  Use OPTAB for instructions and the appropriate rules for `BYTE`, `WORD`, `RESB`, and `RESW`.
+</list-item>
+<list-item>
+  **Build LITTAB**
+
+  Track literals and assign addresses to them at `LTORG` or `END`.
+</list-item>
+<list-item>
+  **Calculate program length**
+
+  Determine how much memory the program occupies.
+</list-item>
+
+  
+Step 2 — Understand the three important tables
+
+
+
+Component
+What it stores
+
+
+
+LOCCTR
+Current memory address
+
+
+SYMTAB
+Labels and their addresses
+
+
+LITTAB
+Literals, their values, sizes and assigned addresses
+
+
+For example, imagine this source:
+COPY    START  1000
+FIRST   LDA    ALPHA
+        ADD    FIVE
+ALPHA   WORD   10
+FIVE    WORD   5
+        END    FIRST
+
+Pass 1 should eventually determine:
+
+FIRST is at address 1000.
+ALPHA is at the address following the two instructions.
+FIVE follows ALPHA.
+The program length is the final location minus the starting address.
+
+These are hexadecimal addresses in SIC/XE.
+Step 3 — Your first task
+Before asking Antigravity to write code, let's inspect your existing project.
+Open Antigravity and ask it:
+Inspect my existing SIC/XE assembler project.
+I have already created:
+
+OPTAB
+Register table
+Directive definitions
+Source code parser
+
+I am now preparing to implement Pass 1.
+Do not modify any files yet.
+Please explain:
+
+The current project structure and what each file does.
+How the parser represents each parsed source line.
+Where OPTAB, register definitions and directives are stored.
+Whether the current structure is suitable for implementing Pass 1.
+Which files should be created for Pass 1 and how they should interact with the existing files.
+
+Do not rewrite existing code or generate a new assembler. I want to understand the architecture before implementing the next stage.
+Your goal: Send me Antigravity's response here. We'll review its proposed structure together before writing Pass 1.
+We'll build this properly, not just make it run. 💪
+
+You:
+
+Current Project Structure & File Roles
+text
+241006327-SICXE/
+├── .gitignore               # Standard Python ignore rules (cache, venv, IDE configs)
+├── README.md                # Project metadata and student author information
+├── conversation/            # Saved design notes and prompt history
+├── screenshot/              # Reserved for execution evidence and submission screenshots
+├── src/
+│   ├── optable.py           # Machine opcode table (OPTAB)
+│   ├── regsetertable.py     # Register table (REGTAB)
+│   ├── directives.py        # Assembler directives definitions & metadata
+│   ├── parser.py            # Source code lexical parser & line tokenizer
+│   └── main.py              # Main application entry point (currently empty)
+└── test/
+ ├── actual/              # Output directory for test-generated files
+ ├── test_directives.py   # Unit test suite verifying all 9 directives
+ └── test_parser.py       # 37 developmental tests verifying parsing accuracy
+What Each Source File Does:
+optable.py: Holds the OPTAB dictionary mapping CPU mnemonic instructions (ADD, LDA, CLEAR, RSUB, etc.) to their machine opcode hex codes, default instruction sizes (Format 2 = 2 bytes, Format 3 = 3 bytes), and expected operand types ("m", "r", or None).
+regsetertable.py: Holds the REGTAB dictionary mapping SIC/XE registers (A, X, L, B, S, T, F, PC, SW) to their hardware numbers (0 through 9).
+directives.py: Defines the 9 assembler pseudo-instructions (START, END, BYTE, WORD, RESB, RESW, BASE, NOBASE, LTORG) along with helper functions (is_directive(), get_directive_info()).
+parser.py: Reads assembly text line by line, isolates labels, operations, operands, and comments, detects addressing modes (#, @, ,X, =), identifies Format 4 (+), and flags syntax errors.
+main.py: Will serve as the top-level CLI orchestrator that coordinates Pass 1 and Pass 2 on input .asm files.
+How the Parser Represents Each Parsed Line
+
+The parser encapsulates each source line in a strongly-typed data container: the ParsedLine dataclass in parser.py.
+python
+@dataclass
+class ParsedLine:
+    line_num: int                 # 1-based source line number
+    original_text: str            # Exact unedited source text line
+    label: Optional[str]          # Label name, or None if omitted
+    operation: Optional[str]      # Operation as written (e.g. "+JSUB", "LDA", "START")
+    base_mnemonic: Optional[str]  # Operation without '+' (e.g. "JSUB")
+    operand: Optional[str]        # Cleaned operand (e.g. "#0", "@RETADR", "BUFFER,X")
+    comment: Optional[str]        # Extracted comment starting with '.', or None
+    # Classification Flags
+    is_empty: bool                # True if line is blank
+    is_comment: bool              # True if whole line is a comment
+    is_instruction: bool          # True if mnemonic is in OPTAB
+    is_directive: bool            # True if mnemonic is in DIRECTIVES
+    is_extended: bool             # True if prefixed with '+' (Format 4)
+    # Addressing Mode Flags
+    addressing_mode: str          # 'IMMEDIATE', 'INDIRECT', 'INDEXED', 'SIMPLE', 'NONE'
+    has_index: bool               # True if ends with ',X'
+    is_literal: bool              # True if starts with '='
+    # Diagnostics
+    errors: List[str]             # List of syntax errors detected on this line
+    is_valid: bool                # True if len(errors) == 0
+Real Examples:
+Input Line	label	operation	base_mnemonic	operand	is_extended	addressing_mode
+COPY  START  1000	"COPY"	"START"	"START"	"1000"	False	'SIMPLE'
+    +JSUB  RDREC	None	"+JSUB"	"JSUB"	"RDREC"	True	'SIMPLE'
+    COMP   #0	None	"COMP"	"COMP"	"#0"	False	'IMMEDIATE'
+    LDCH   BUFFER,X	None	"LDCH"	"LDCH"	"BUFFER,X"	False	'INDEXED'
+    RSUB	None	"RSUB"	"RSUB"	None	False	'NONE'
+Because the parser already handles tokenization, comment separation, and addressing flags, Pass 1 never has to re-parse raw strings.
+
+Where Tables Are Stored & Why Separation Matters
+OPTAB is in optable.py.
+REGTAB is in regsetertable.py.
+DIRECTIVES is in directives.py.
+
+NOTE
+Why directives are strictly kept out of OPTAB: In computer systems architecture, OPTAB represents the hardware instruction set of the CPU. Instructions have opcodes executed at runtime by the machine. Directives (START, RESW, BASE, etc.) are commands to the software assembler at assembly-time and do not have CPU opcodes. Keeping them separated prevents invalid machine-code generation and matches standard assembler design.
+
+Is the Current Structure Suitable for Pass 1?
+
+Yes, the structure is in an ideal state for Pass 1.
+Here is why:
+Zero string-splitting needed in Pass 1: Pass 1 receives clean ParsedLine objects with exact labels, base mnemonics, operands, and line types.
+Easy instruction size calculation:
+If line.is_extended == True: Size is always 4 bytes (Format 4).
+If line.is_instruction == True: Look up OPTAB[line.base_mnemonic]["size"] (Format 2 = 2 bytes, Format 3 = 3 bytes).
+Easy directive size calculation:
+WORD: 3 bytes
+RESW: int(operand) * 3 bytes
+RESB: int(operand) bytes
+BYTE: len(chars) for C'...', or len(hex) // 2 for X'...'
+START, END, BASE, NOBASE: 0 bytes
+Built-in Error Handling: Lines with syntax errors already have line.is_valid == False and error messages, which Pass 1 can collect into an error report without crashing.
+5. Recommended Architecture for Pass 1
+To implement Pass 1 cleanly without creating monolithic files, the following modular additions are recommended:
+Proposed New Files:
+src/symtab.py (Symbol Table Manager):
+Role: Tracks user labels and their assigned hexadecimal memory addresses.
+Responsibilities:
+insert(label, address, line_num): Adds a symbol; checks and flags duplicate label errors (DUPLICATE_SYMBOL).
+lookup(label): Retrieves the address of a symbol.
+get_all(): Returns all symbols (useful for printing or saving .sym files).
+src/littab.py (Optional/Recommended for Literals):
+Role: If supporting literals like =C'EOF' or =X'05', tracks pending literals and allocates their addresses when LTORG or END is encountered.
+src/pass1.py (Pass 1 Core Logic):
+Role: Manages the Location Counter (LOCCTR) and generates the intermediate listing.
+Core workflow:
+Reads ParsedLine list from parser.py.
+Handles START: Sets initial LOCCTR (e.g. 0x1000).
+For each line:
+If line.label: Inserts (label, LOCCTR) into SYMTAB.
+If line.is_instruction: Advances LOCCTR by 2, 3, or 4.
+If line.is_directive: Advances LOCCTR according to BYTE, WORD, RESB, RESW.
+Annotates the line with its current LOCCTR value (hex string).
+Handles END: Computes program length:
+Program Length
+Final LOCCTR
+−
+Starting Address
+Program Length=Final LOCCTR−Starting Address
+Returns intermediate records, the populated SYMTAB, and program length for Pass 2.
+test/test_pass1.py:
+Unit tests checking LOCCTR calculation, label address assignment, duplicate label detection, and directive memory reservation.
+Next Step
+Whenever you are ready to begin, we can start by implementing the Symbol Table (symtab.py) followed by the Pass 1 processor (pass1.py).
+
+ChatGPT:
+Excellent! This is a good project structure, and Antigravity's inspection gives us a clear starting point. We can move forward with Pass 1. 💪
+I want to make one important distinction before we start coding:
+Pass 1 is not just a LOCCTR calculator. It must produce reliable information that Pass 2 can use later, including symbol addresses, literal addresses, statement addresses, and program length.
+1. Review of Antigravity's proposal
+Most of its recommendations are correct:
+
+
+
+File
+Purpose
+Decision
+
+
+
+symtab.py
+Store labels and addresses
+Create
+
+
+littab.py
+Track and allocate literals
+Create
+
+
+pass1.py
+Perform Pass 1 processing
+Create
+
+
+test_pass1.py
+Test Pass 1 behavior
+Create
+
+
+There are, however, a few details we need to correct.
+Important corrections
+
+Format 4: Four bytes only when the instruction has a + prefix and supports Format 4. We must reject unsupported extended instructions.
+BYTE: We need to validate the constant before calculating its size. For example, C'EOF' occupies 3 bytes, while X'F1' occupies 1 byte.
+START: Its operand is normally hexadecimal, so we must not accidentally interpret 1000 as decimal.
+END: The program length is calculated after all pending literals have been allocated.
+Labels: We should detect duplicates and validate symbol names.
+Intermediate records: We should preserve the parsed line and its assigned address, rather than modifying the parser's original data or storing only a hexadecimal string.
+
+ChatGPT:
+Excellent! This is a good project structure, and Antigravity's inspection gives us a clear starting point. We can move forward with Pass 1. 💪
+I want to make one important distinction before we start coding:
+Pass 1 is not just a LOCCTR calculator. It must produce reliable information that Pass 2 can use later, including symbol addresses, literal addresses, statement addresses, and program length.
+1. Review of Antigravity's proposal
+Most of its recommendations are correct:
+
+
+
+File
+Purpose
+Decision
+
+
+
+symtab.py
+Store labels and addresses
+Create
+
+
+littab.py
+Track and allocate literals
+Create
+
+
+pass1.py
+Perform Pass 1 processing
+Create
+
+
+test_pass1.py
+Test Pass 1 behavior
+Create
+
+
+There are, however, a few details we need to correct.
+Important corrections
+
+Format 4: Four bytes only when the instruction has a + prefix and supports Format 4. We must reject unsupported extended instructions.
+BYTE: We need to validate the constant before calculating its size. For example, C'EOF' occupies 3 bytes, while X'F1' occupies 1 byte.
+START: Its operand is normally hexadecimal, so we must not accidentally interpret 1000 as decimal.
+END: The program length is calculated after all pending literals have been allocated.
+Labels: We should detect duplicates and validate symbol names.
+Intermediate records: We should preserve the parsed line and its assigned address, rather than modifying the parser's original data or storing only a hexadecimal string.
+
+2. Our implementation order
+We'll build this in manageable stages:
+
+  
+    **Create `symtab.py`**Build and test the Symbol Table independently.
+
+  
+  
+    **Create `littab.py`**Build literal tracking and allocation.
+
+  
+  
+    **Create `pass1.py`**Connect everything and implement LOCCTR processing.
+
+  
+  
+    **Test Pass 1**Test normal programs, forward references, duplicate labels, directives, literals and invalid input.
+
+  
+3. Let's start with symtab.py
+The Symbol Table is essentially a dictionary that connects labels to memory addresses.
+For example:
+
+
+
+Symbol
+Address
+
+
+
+FIRST
+1000
+
+
+ALPHA
+1006
+
+
+FIVE
+1009
+
+
+If Pass 2 encounters LDA ALPHA, it can look up ALPHA and find its address.
+Give Antigravity this prompt
+We are beginning Pass 1 of my SIC/XE assembler.
+Our first task is to implement the Symbol Table module.
+Before making changes, inspect the existing project files, especially parser.py and the current project structure.
+Create:
+src/symtab.py
+Requirements:
+
+Implement a SymbolTable class.
+It must store symbol names and their memory addresses.
+Provide an insert method that accepts a symbol name, address and source line number.
+Reject duplicate symbols and provide a useful error identifying the duplicate and its line number.
+Provide a lookup method to retrieve a symbol's address.
+Provide a method to check whether a symbol exists.
+Provide a method to retrieve all stored symbols.
+Keep addresses internally consistent, preferably as integers rather than hexadecimal strings.
+Follow the existing project's coding style.
+Do not modify the parser, OPTAB, register table or directives.
+Do not implement Pass 1 or Pass 2 yet.
+
+Create developmental tests for:
+
+Inserting a symbol.
+Looking up an existing symbol.
+Looking up a nonexistent symbol.
+Detecting duplicate symbols.
+Storing multiple symbols with different addresses.
+
+Run the tests and explain how the SymbolTable works. Do not claim tests passed unless you actually ran them.
+Your task now: Give Antigravity that prompt. When it finishes, send me its response and the contents of symtab.py (or a screenshot).
+We'll review it together, make sure you understand it, and only then move on to the Literal Table.
+If you'd like, I can also remind you tomorrow to continue this project:
+
+ChatGPT:
+2. Our implementation order
+We'll build this in manageable stages:
+
+  
+    **Create `symtab.py`**Build and test the Symbol Table independently.
+
+  
+  
+    **Create `littab.py`**Build literal tracking and allocation.
+
+  
+  
+    **Create `pass1.py`**Connect everything and implement LOCCTR processing.
+
+  
+  
+    **Test Pass 1**Test normal programs, forward references, duplicate labels, directives, literals and invalid input.
+
+  
+3. Let's start with symtab.py
+The Symbol Table is essentially a dictionary that connects labels to memory addresses.
+For example:
+
+
+
+Symbol
+Address
+
+
+
+FIRST
+1000
+
+
+ALPHA
+1006
+
+
+FIVE
+1009
+
+
+If Pass 2 encounters LDA ALPHA, it can look up ALPHA and find its address.
+Give Antigravity this prompt
+We are beginning Pass 1 of my SIC/XE assembler.
+Our first task is to implement the Symbol Table module.
+Before making changes, inspect the existing project files, especially parser.py and the current project structure.
+Create:
+src/symtab.py
+Requirements:
+
+Implement a SymbolTable class.
+It must store symbol names and their memory addresses.
+Provide an insert method that accepts a symbol name, address and source line number.
+Reject duplicate symbols and provide a useful error identifying the duplicate and its line number.
+Provide a lookup method to retrieve a symbol's address.
+Provide a method to check whether a symbol exists.
+Provide a method to retrieve all stored symbols.
+Keep addresses internally consistent, preferably as integers rather than hexadecimal strings.
+Follow the existing project's coding style.
+Do not modify the parser, OPTAB, register table or directives.
+Do not implement Pass 1 or Pass 2 yet.
+
+Create developmental tests for:
+
+Inserting a symbol.
+Looking up an existing symbol.
+Looking up a nonexistent symbol.
+Detecting duplicate symbols.
+Storing multiple symbols with different addresses.
+
+Run the tests and explain how the SymbolTable works. Do not claim tests passed unless you actually ran them.
+Your task now: Give Antigravity that prompt. When it finishes, send me its response and the contents of symtab.py (or a screenshot).
+We'll review it together, make sure you understand it, and only then move on to the Literal Table.
+If you'd like, I can also remind you tomorrow to continue this project:
+
+You:
+What Was Created
+
+symtab.py (inside src/):      
+SymbolTable: The core class managing the symbol dictionary.
+SymbolEntry: A dataclass holding the symbol name, address (as an integer), line number, and a helper to format hexadecimal addresses.
+DuplicateSymbolError: A custom exception raised when a label is defined more than once.
+
+
+test_symtab.py (inside test/):      
+A developmental test suite testing all required scenarios.
+
+
+
+
+How SymbolTable Works
+Mermaid diagram
+Key Design Highlights:
+
+Integer Addresses Internally: Addresses are stored as integers (e.g. 0x1000 is stored as 4096). This ensures arithmetic during Pass 1 and Pass 2 (like calculating offsets and relative displacements) is fast and exact. The method entry.get_hex_address() provides uppercase hexadecimal strings (like "1000") whenever printing or writing listing files.
+
+Flexible Input: insert() accepts either an integer (e.g. 0x1000) or a hexadecimal string (e.g. "1000" or "0x1000"), automatically converting it to an integer.
+
+Duplicate Protection: If a symbol is added that already exists, it raises DuplicateSymbolError with full diagnostic context:   
+text
+Duplicate symbol error on line 15: Symbol 'FIRST' was already defined on line 2 with address 0x1000.
+
+Convenient Lookups:      
+
+symtab.lookup("LABEL"): Returns the integer address, or None if not found.
+symtab.exists("LABEL") or "LABEL" in symtab: Returns True or False.
+symtab.get_all(): Returns a dictionary of all symbols and their SymbolEntry records.
+
+
+
+
+Developmental Test Results
+The test suite test_symtab.py was executed with Python 3.15.2:
+text
+=================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE SYMBOL TABLE (SYMTAB)
+=================================================================
+--- Test 1: Inserting a Symbol ---
+  [PASS] Symbol name matches inserted name ('FIRST')
+  [PASS] Symbol address stored internally as integer (0x1000 = 4096)
+  [PASS] Symbol source line number recorded (2)
+  [PASS] Hex address formatted correctly ('1000')
+  [PASS] Table size is 1 after insertion
+--- Test 2: Looking Up an Existing Symbol ---
+  [PASS] Lookup 'FIRST' returned 0x1000 (got 4096)
+  [PASS] Lookup 'first' (lowercase) is case-insensitive
+  [PASS] get_entry retrieves complete SymbolEntry
+  [PASS] exists('FIRST') returns True
+  [PASS] Python 'in' operator ('FIRST' in symtab) returns True
+--- Test 3: Looking Up a Nonexistent Symbol ---
+  [PASS] lookup('NONEXISTENT') returns None
+  [PASS] exists('NONEXISTENT') returns False
+  [PASS] 'NONEXISTENT' not in symtab returns True
+  [PASS] get_entry('NONEXISTENT') returns None
+--- Test 4: Detecting Duplicate Symbols ---
+  [PASS] Exception identifies duplicate symbol name
+  [PASS] Exception identifies new duplicate line number (15)
+  [PASS] Exception identifies original line number (2)
+  [PASS] Exception includes original symbol address (0x1000)
+  [PASS] Inserting duplicate symbol raised DuplicateSymbolError
+    Sample error message: Duplicate symbol error on line 15: Symbol 'FIRST' was already defined on line 2 with address 0x1000.
+  [PASS] Inserting lowercase duplicate ('first') is also rejected
+  [PASS] Table size remains 1 after duplicate rejections
+--- Test 5: Storing Multiple Symbols with Different Addresses ---
+  [PASS] Table contains 6 symbols (got 6)
+  [PASS] All 6 symbols resolve to their correct integer addresses
+  [PASS] get_all() retrieves all stored symbols
+  [PASS] Hex address for ENDFIL is '1015' (got 1015)
+  [PASS] Hex address for BUFFER is '1039' (got 1039)
+=================================================================
+FINAL RESULT: 26 PASSED, 0 FAILED
+=================================================================
+Existing files (optable.py, regsetertable.py, directives.py, parser.py) were left completely unchanged, and no Pass 1 or Pass 2 logic was added.
+
+ChatGPT:
+Excellent! 🎉 This is a successful first building block for Pass 1.
+Antigravity created the two things we wanted:
+
+symtab.py: the actual Symbol Table implementation.
+test_symtab.py: tests for its behavior.
+
+And according to the test report, all 26 checks passed.
+1. Let's make sure you understand what you built
+Imagine your assembler encounters this code:
+COPY    START 1000
+FIRST   LDA   ALPHA
+ALPHA   WORD  10
+
+During Pass 1, it assigns addresses to labels and stores them in SYMTAB.
+For example, the table might look like this:
+
+
+
+Symbol
+Address (hex)
+Address (decimal)
+
+
+
+FIRST
+1000
+4096
+
+
+ALPHA
+1003
+4099
+
+
+Why is ALPHA at 1003?
+Because LDA is a Format 3 instruction, which occupies 3 bytes.
+The Symbol Table remembers these addresses so Pass 2 can resolve references such as LDA ALPHA.
+2. Three important design decisions
+Integer addresses: Excellent choice. Address calculations should use integers. Hexadecimal is mainly for displaying addresses.
+Case-insensitive lookup: Good. FIRST and first should refer to the same symbol.
+Duplicate protection: Essential. Two labels cannot define the same symbol name in one program.
+
+ChatGPT:
+Excellent! 🎉 This is a successful first building block for Pass 1.
+Antigravity created the two things we wanted:
+
+symtab.py: the actual Symbol Table implementation.
+test_symtab.py: tests for its behavior.
+
+And according to the test report, all 26 checks passed.
+1. Let's make sure you understand what you built
+Imagine your assembler encounters this code:
+COPY    START 1000
+FIRST   LDA   ALPHA
+ALPHA   WORD  10
+
+During Pass 1, it assigns addresses to labels and stores them in SYMTAB.
+For example, the table might look like this:
+
+
+
+Symbol
+Address (hex)
+Address (decimal)
+
+
+
+FIRST
+1000
+4096
+
+
+ALPHA
+1003
+4099
+
+
+Why is ALPHA at 1003?
+Because LDA is a Format 3 instruction, which occupies 3 bytes.
+The Symbol Table remembers these addresses so Pass 2 can resolve references such as LDA ALPHA.
+2. Three important design decisions
+Integer addresses: Excellent choice. Address calculations should use integers. Hexadecimal is mainly for displaying addresses.
+Case-insensitive lookup: Good. FIRST and first should refer to the same symbol.
+Duplicate protection: Essential. Two labels cannot define the same symbol name in one program.
+3. One thing I want you to verify
+The report is encouraging, but I haven't seen the actual implementation yet. Before relying on it, make sure:
+
+Addresses outside the SIC/XE range (00000–FFFFF) are rejected.
+Symbol names are normalized consistently.
+Duplicate insertion doesn't accidentally overwrite the original entry.
+get_all() doesn't allow outside code to modify the internal table accidentally.
+
+These are useful safeguards as the project grows.
+4. What's next? LITTAB
+SYMTAB milestone reported complete
+Now we'll create littab.py — the Literal Table.
+A literal is a constant written directly in an instruction operand, for example:
+        LDA =C'EOF'
+        LDX =X'05'
+
+Unlike a normal symbol, a literal's memory space is allocated by the assembler, usually at LTORG or END.
+The Literal Table will track:
+
+Literal name.
+Literal value.
+Required size in bytes.
+Assigned memory address.
+Whether it has already been allocated.
+
+Your next task: Let's build littab.py independently, just as we did with SYMTAB.
+
+ChatGPT:
+3. One thing I want you to verify
+The report is encouraging, but I haven't seen the actual implementation yet. Before relying on it, make sure:
+
+Addresses outside the SIC/XE range (00000–FFFFF) are rejected.
+Symbol names are normalized consistently.
+Duplicate insertion doesn't accidentally overwrite the original entry.
+get_all() doesn't allow outside code to modify the internal table accidentally.
+
+These are useful safeguards as the project grows.
+4. What's next? LITTAB
+SYMTAB milestone reported complete
+Now we'll create littab.py — the Literal Table.
+A literal is a constant written directly in an instruction operand, for example:
+        LDA =C'EOF'
+        LDX =X'05'
+
+Unlike a normal symbol, a literal's memory space is allocated by the assembler, usually at LTORG or END.
+The Literal Table will track:
+
+Literal name.
+Literal value.
+Required size in bytes.
+Assigned memory address.
+Whether it has already been allocated.
+
+Your next task: Let's build littab.py independently, just as we did with SYMTAB.
+
+You:
+how to create a nice way of putting what we did for the commit
+
+ChatGPT:
+For this commit, you want to describe what you implemented, how it works, and how you tested it.
+Since your university requires commit messages to be written in your own words, use this as a structure and adjust it to match your actual work.
+Suggested commit title
+Implement Symbol Table (SYMTAB)
+
+Suggested commit description
+- Added SymbolTable class to manage SIC/XE symbols.
+- Added SymbolEntry dataclass to store symbol names, addresses, and source line numbers.
+- Implemented symbol insertion, lookup, existence checks, and retrieval.
+- Added case-insensitive symbol handling.
+- Added duplicate symbol detection using a custom exception.
+- Created developmental tests covering insertion, lookup, duplicate detection, and multiple symbols.
+- Verified the implementation with 26 passing test checks.
+
+How to commit in Antigravity
+
+Open the Source Control panel.
+Review the changed files.
+Make sure symtab.py and test_symtab.py are included.
+Enter your commit title and description.
+Commit the changes.
+Push to GitHub.
+
+My recommendation: Keep this commit focused on SYMTAB. Don't include LITTAB or Pass 1 work in it.
+Next, we'll build LITTAB in its own commit.
+
+You:
+SO WHAT IS THERE TO FIX WITH THE CODE
+
+ChatGPT:
+Good question. Your SYMTAB implementation appears to be working based on the 26 passing checks. I don't want you changing code just for the sake of changing it.
+However, there are 4 things worth checking before we consider it fully reliable.
+1. Check these potential issues
+
+
+
+Check
+What to verify
+Priority
+
+
+
+Address range
+Reject addresses below 0x00000 or above 0xFFFFF
+High
+
+
+Symbol names
+Reject invalid or empty symbol names
+High
+
+
+Case handling
+Ensure FIRST and first cannot become separate symbols
+High
+
+
+get_all()
+Ensure external code cannot accidentally modify the internal table
+Medium
+
+
+Why do these matter?
+1. Address range
+SIC/XE uses a 20-bit address space.
+[
+0 \leq address \leq 0xFFFFF
+]
+An address such as 0x100000 must be rejected.
+2. Symbol names
+For example, these should not be accepted as normal labels:
+""
+"FIRST LABEL"
+"123FIRST"
+
+Your assembler should enforce the symbol naming rules specified by your project.
+3. Case handling
+If you insert:
+symtab.insert("FIRST", 0x1000, 2)
+
+Then this should be detected as a duplicate:
+symtab.insert("first", 0x2000, 5)
+
+Your reported tests already check this, which is good.
+4. Protecting get_all()
+If get_all() returns the actual internal dictionary, another part of your assembler could accidentally modify the table without using insert().
+Returning a copy or a read-only view can prevent that.
+2. Let's ask Antigravity to audit the implementation
+Don't change anything yet. Give it this prompt:
+Review my existing src/symtab.py and test/test_symtab.py.
+I want a code quality audit, not a rewrite.
+Check the following:
+
+Are addresses restricted to the SIC/XE range 0x00000–0xFFFFF?
+Are symbol names validated according to SIC/XE assembler naming rules?
+Is case-insensitive handling consistent across insertion, lookup and duplicate detection?
+Can get_all() expose the internal dictionary to accidental external modification?
+Can invalid input types or malformed hexadecimal addresses cause unexpected behavior?
+Are duplicate symbols guaranteed not to overwrite existing entries?
+
+For every issue:
+
+Explain the problem.
+Show a concrete example.
+Explain whether it is a real bug or simply an improvement.
+Suggest a minimal fix.
+
+Do not modify any files. Do not affect other project modules.
+My advice: Don't start changing code until we see the audit. Your existing implementation may already handle most or all of these correctly.
+Send me Antigravity's findings, and we'll decide together what actually needs fixing before moving to LITTAB.
+
+You:
+i mean the whole code
+
+ChatGPT:
+Ahhh, now I understand! You mean the entire assembler project, not just symtab.py. 😄
+You want to know whether anything we've built so far needs fixing before we continue developing Pass 1.
+That's exactly what we should do. I recommend a full code review checkpoint before moving forward.
+1. What we should review
+
+
+
+File
+What we'll check
+
+
+
+optable.py
+Correct opcodes, instruction formats, sizes and operand information
+
+
+regsetertable.py
+Correct register names and numbers
+
+
+directives.py
+All 9 directives and their definitions
+
+
+parser.py
+Labels, operands, comments, addressing modes, literals and errors
+
+
+symtab.py
+Symbol storage, lookup, duplicates and address validation
+
+
+main.py
+Whether the application structure is ready for integration
+
+
+All test files
+Coverage, correctness and missing edge cases
+
+
+We'll also check whether the different modules work together properly, not just whether they pass their individual tests.
+2. Give Antigravity this prompt
+I want you to perform a comprehensive code review of my entire SIC/XE assembler project.
+IMPORTANT:
+
+Do not modify any files.
+Do not rewrite existing code.
+Do not implement new features.
+Only inspect, analyze and report findings.
+
+Review every existing Python source file and developmental test, including:
+
+optable.py
+regsetertable.py
+directives.py
+parser.py
+symtab.py
+main.py
+All existing test files
+
+Evaluate the following:
+
+Correctness:
+
+Are the opcode values and instruction formats correct?
+Are register codes correct?
+Are all nine directives defined correctly?
+Does the parser correctly recognize SIC/XE source syntax?
+Does the Symbol Table behave correctly?
+
+
+Architecture:
+
+Are the modules properly separated?
+Are responsibilities clearly defined?
+Can the modules integrate cleanly when Pass 1 and Pass 2 are implemented?
+Are there unnecessary dependencies or duplicated functionality?
+
+
+Error handling:
+
+Are invalid instructions, operands, labels and directives handled?
+Are useful error messages provided?
+Can malformed input cause crashes?
+
+
+SIC/XE requirements:
+
+Check compatibility with SIC/XE addressing modes.
+Check Format 1, 2, 3 and 4 handling.
+Check immediate, indirect, indexed and literal syntax.
+Check the required directive behavior.
+
+
+Testing:
+
+Review all existing tests.
+Identify missing boundary cases.
+Identify tests that may pass despite incorrect implementation.
+Run the existing tests if possible and report the actual results.
+
+
+Code quality:
+
+Naming conventions.
+Type hints and documentation.
+Maintainability.
+Potential bugs and edge cases.
+
+
+
+OUTPUT FORMAT:
+A. Overall assessment.
+B. File-by-file review.
+C. Critical bugs that MUST be fixed before Pass 1.
+D. Improvements that are recommended but not essential.
+E. Missing tests.
+F. A prioritized action plan.
+For every reported issue, explain why it matters and provide a concrete example.
+Do not assume something is correct just because its tests pass.
+Use the university project requirements as the reference for the review. Do not introduce excluded SIC/XE features.
+Remember: this is a university project, and I need to understand and implement the code myself.
+3. What we'll do with the results
+We'll divide the findings into three categories:
+
+Critical Bugs that could break the assembler or produce incorrect results.
+Recommended Improvements that make the code more reliable.
+Good Parts that are already correct and shouldn't be touched.
+
+Don't fix anything yet. Send me Antigravity's full review first. We'll decide what to fix, one issue at a time, then continue with LITTAB and Pass 1.
+I want us to finish with an assembler you genuinely understand, not just one that happens to run. 💪
+
+You:
+📎 [Attached file: Pasted text.txt — TXT, 10 KB]
+
+ChatGPT:
+I read the complete Antigravity review. This is exactly why we did the audit before moving forward: we found several issues that are worth fixing now, before they become problems inside Pass 1 and Pass 2.
+The good news is that your project doesn't need to be rebuilt. Its overall structure is good, and the reported 72 existing test checks passed.
+However, I recommend fixing the issues in the review before continuing.
+1. What actually needs fixing?
+Here is my assessment of Antigravity's findings.
+Fix before Pass 1 Three important issues
+
+
+
+Issue
+File
+Why it matters
+
+
+
+Missing Format 2 instructions
+optable.py
+Valid SIC/XE programs may be rejected
+
+
+Format 2 register X misclassified
+parser.py
+Could cause incorrect machine-code flags later
+
+
+Invalid BYTE constants accepted
+parser.py
+Could cause incorrect LOCCTR calculations
+
+
+Also fix or verify Three more issues
+
+Label validation in parser.py.
+Address and symbol validation in symtab.py.
+Invalid register validation using REGTAB.
+
+No need to rebuild Already good
+
+Overall modular structure.
+Separation of directives and instructions.
+ParsedLine dataclass.
+Integer-based symbol addresses.
+Duplicate symbol detection.
+Existing test organization.
+
+2. My recommended repair order
+Let's fix these in separate, understandable stages.
+
+ChatGPT:
+I read the complete Antigravity review. This is exactly why we did the audit before moving forward: we found several issues that are worth fixing now, before they become problems inside Pass 1 and Pass 2.
+The good news is that your project doesn't need to be rebuilt. Its overall structure is good, and the reported 72 existing test checks passed.
+However, I recommend fixing the issues in the review before continuing.
+1. What actually needs fixing?
+Here is my assessment of Antigravity's findings.
+Fix before Pass 1 Three important issues
+
+
+
+Issue
+File
+Why it matters
+
+
+
+Missing Format 2 instructions
+optable.py
+Valid SIC/XE programs may be rejected
+
+
+Format 2 register X misclassified
+parser.py
+Could cause incorrect machine-code flags later
+
+
+Invalid BYTE constants accepted
+parser.py
+Could cause incorrect LOCCTR calculations
+
+
+Also fix or verify Three more issues
+
+Label validation in parser.py.
+Address and symbol validation in symtab.py.
+Invalid register validation using REGTAB.
+
+No need to rebuild Already good
+
+Overall modular structure.
+Separation of directives and instructions.
+ParsedLine dataclass.
+Integer-based symbol addresses.
+Duplicate symbol detection.
+Existing test organization.
+
+2. My recommended repair order
+Let's fix these in separate, understandable stages.
+3. Let's fix them one at a time
+I suggest we start with OPTAB, because the missing instructions affect whether the parser recognizes valid SIC/XE programs.
+The review identified these seven missing Format 2 instructions:
+
+
+
+Instruction
+Opcode
+
+
+
+TIXR
+B8
+
+
+COMPR
+A0
+
+
+ADDR
+90
+
+
+SUBR
+94
+
+
+MULR
+98
+
+
+DIVR
+9C
+
+
+RMO
+AC
+
+
+These are the values reported by Antigravity. 
+Give Antigravity this first prompt
+Let's fix the first issue identified in the full project audit.
+Inspect src/optable.py and compare its instruction definitions with the SIC/XE instruction set required by my university project.
+The audit identified these missing Format 2 instructions:
+
+TIXR (B8)
+COMPR (A0)
+ADDR (90)
+SUBR (94)
+MULR (98)
+DIVR (9C)
+RMO (AC)
+
+Tasks:
+
+Verify these instructions and their opcode values.
+Add any missing instructions that are required by the project specification.
+Use the same data structure and conventions already used in OPTAB.
+Ensure each instruction has the correct Format 2 size and operand classification.
+Add developmental tests for the new instructions.
+Run the existing OPTAB-related and parser tests to check for regressions.
+
+Do not modify parser.py or any other module yet.
+Before making changes, explain what you intend to modify. After implementation, explain the changes and actual test results.
+Do not add unrelated features or rewrite the existing table.
+4. Our repair roadmap
+After OPTAB, we'll handle:
+
+Fix the Format 2 X register false-positive.
+Add register validation.
+Validate BYTE constants.
+Validate labels.
+Harden SYMTAB input validation.
+Clean up naming and comments if needed.
+
+One caution: we'll check the university's exact naming rules before enforcing things like a six-character label limit. We shouldn't introduce restrictions without confirming they're required.
+For now, do only the OPTAB task. Send me Antigravity's result, and we'll review it before moving to the next issue.
+I want every change to have a reason, a test, and a commit you understand. 💪
+
+ChatGPT:
+3. Let's fix them one at a time
+I suggest we start with OPTAB, because the missing instructions affect whether the parser recognizes valid SIC/XE programs.
+The review identified these seven missing Format 2 instructions:
+
+
+
+Instruction
+Opcode
+
+
+
+TIXR
+B8
+
+
+COMPR
+A0
+
+
+ADDR
+90
+
+
+SUBR
+94
+
+
+MULR
+98
+
+
+DIVR
+9C
+
+
+RMO
+AC
+
+
+These are the values reported by Antigravity. 
+Give Antigravity this first prompt
+Let's fix the first issue identified in the full project audit.
+Inspect src/optable.py and compare its instruction definitions with the SIC/XE instruction set required by my university project.
+The audit identified these missing Format 2 instructions:
+
+TIXR (B8)
+COMPR (A0)
+ADDR (90)
+SUBR (94)
+MULR (98)
+DIVR (9C)
+RMO (AC)
+
+Tasks:
+
+Verify these instructions and their opcode values.
+Add any missing instructions that are required by the project specification.
+Use the same data structure and conventions already used in OPTAB.
+Ensure each instruction has the correct Format 2 size and operand classification.
+Add developmental tests for the new instructions.
+Run the existing OPTAB-related and parser tests to check for regressions.
+
+Do not modify parser.py or any other module yet.
+Before making changes, explain what you intend to modify. After implementation, explain the changes and actual test results.
+Do not add unrelated features or rewrite the existing table.
+4. Our repair roadmap
+After OPTAB, we'll handle:
+
+Fix the Format 2 X register false-positive.
+Add register validation.
+Validate BYTE constants.
+Validate labels.
+Harden SYMTAB input validation.
+Clean up naming and comments if needed.
+
+One caution: we'll check the university's exact naming rules before enforcing things like a six-character label limit. We shouldn't introduce restrictions without confirming they're required.
+For now, do only the OPTAB task. Send me Antigravity's result, and we'll review it before moving to the next issue.
+I want every change to have a reason, a test, and a commit you understand. 💪
+
+You:
+ #why is antigravity just adding lines not removing anything    Here is the implementation and verification for adding the missing Format 2 instructions to OPTAB.
+
+1. Instruction & Opcode Verification
+According to Leland Beck's System Software SIC/XE specifications (Appendix A), the 7 missing Format 2 instructions are:
+
+
+
+Mnemonic
+Opcode (Hex)
+Format / Size
+Operands
+Operation Description
+
+
+
+ADDR
+90
+2 bytes
+r1, r2
+Adds contents of register r_1 to register r_2 (r_2 \leftarrow r_2 + r_1)
+
+
+COMPR
+A0
+2 bytes
+r1, r2
+Compares contents of register r_1 and r_2 (r_1 : r_2)
+
+
+DIVR
+9C
+2 bytes
+r1, r2
+Divides register r_2 by r_1 (r_2 \leftarrow r_2 / r_1)
+
+
+MULR
+98
+2 bytes
+r1, r2
+Multiplies register r_2 by r_1 (r_2 \leftarrow r_2 \times r_1)
+
+
+RMO
+AC
+2 bytes
+r1, r2
+Register move: copies r_1 into r_2 (r_2 \leftarrow r_1)
+
+
+SUBR
+94
+2 bytes
+r1, r2
+Subtracts register r_1 from r_2 (r_2 \leftarrow r_2 - r_1)
+
+
+TIXR
+B8
+2 bytes
+r1
+Increments register X by 1 and compares with r_1
+
+
+All opcode values and operand requirements match the SIC/XE machine architecture.
+
+2. Changes Made to optable.py
+Without altering any existing entries, the 7 Format 2 instructions were appended using the existing dictionary schema:
+python
+# Format 2 Instructions
+"ADDR":  {"opcode": "90", "size": 2, "operand": "r,r"},
+"COMPR": {"opcode": "A0", "size": 2, "operand": "r,r"},
+"DIVR":  {"opcode": "9C", "size": 2, "operand": "r,r"},
+"MULR":  {"opcode": "98", "size": 2, "operand": "r,r"},
+"RMO":   {"opcode": "AC", "size": 2, "operand": "r,r"},
+"SUBR":  {"opcode": "94", "size": 2, "operand": "r,r"},
+"TIXR":  {"opcode": "B8", "size": 2, "operand": "r"},
+
+Total instructions in OPTAB expanded from 33 to 40.
+Existing instructions (including CLEAR and RSUB) remain unchanged.
+No changes were made to parser.py or any other module.
+
+
+3. Dedicated Test Suite: test_optable.py
+A new test suite was created inside test/ to verify:
+
+Total instruction count in OPTAB is 40.
+Every Format 2 instruction has the exact opcode, size: 2, and valid operand descriptor.
+Existing Format 3/4 instructions (ADD, LDA, STA, RSUB) remain completely intact.
+
+
+4. Actual Test Results
+A. New OPTAB Test Suite
+text
+=================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE OPTAB
+=================================================================
+--- Test 1: Total Instruction Count in OPTAB ---
+  [PASS] OPTAB contains 40 instructions (got 40)
+--- Test 2: Newly Added Format 2 Instructions ---
+  [PASS] Mnemonic 'ADDR' present in OPTAB
+  [PASS]   ADDR opcode is 90 (got 90)
+  [PASS]   ADDR size is 2 (got 2)
+  [PASS]   ADDR operand is 'r,r' (got r,r)
+  [PASS] Mnemonic 'COMPR' present in OPTAB
+  [PASS]   COMPR opcode is A0 (got A0)
+  [PASS]   COMPR size is 2 (got 2)
+  [PASS]   COMPR operand is 'r,r' (got r,r)
+  [PASS] Mnemonic 'DIVR' present in OPTAB
+  [PASS]   DIVR opcode is 9C (got 9C)
+  [PASS]   DIVR size is 2 (got 2)
+  [PASS]   DIVR operand is 'r,r' (got r,r)
+  [PASS] Mnemonic 'MULR' present in OPTAB
+  [PASS]   MULR opcode is 98 (got 98)
+  [PASS]   MULR size is 2 (got 2)
+  [PASS]   MULR operand is 'r,r' (got r,r)
+  [PASS] Mnemonic 'RMO' present in OPTAB
+  [PASS]   RMO opcode is AC (got AC)
+  [PASS]   RMO size is 2 (got 2)
+  [PASS]   RMO operand is 'r,r' (got r,r)
+  [PASS] Mnemonic 'SUBR' present in OPTAB
+  [PASS]   SUBR opcode is 94 (got 94)
+  [PASS]   SUBR size is 2 (got 2)
+  [PASS]   SUBR operand is 'r,r' (got r,r)
+  [PASS] Mnemonic 'TIXR' present in OPTAB
+  [PASS]   TIXR opcode is B8 (got B8)
+  [PASS]   TIXR size is 2 (got 2)
+  [PASS]   TIXR operand is 'r' (got r)
+  [PASS] Mnemonic 'CLEAR' present in OPTAB
+  [PASS]   CLEAR opcode is B4 (got B4)
+  [PASS]   CLEAR size is 2 (got 2)
+  [PASS]   CLEAR operand is 'r' (got r)
+--- Test 3: Existing Format 3/4 Instructions Intact ---
+  [PASS] Existing instruction 'ADD' intact in OPTAB
+  [PASS]   ADD maintains opcode 18 and size 3
+  [PASS] Existing instruction 'LDA' intact in OPTAB
+  [PASS]   LDA maintains opcode 00 and size 3
+  [PASS] Existing instruction 'STA' intact in OPTAB
+  [PASS]   STA maintains opcode 0C and size 3
+  [PASS] Existing instruction 'RSUB' intact in OPTAB
+  [PASS]   RSUB maintains opcode 4C and size 3
+=================================================================
+FINAL RESULT: 41 PASSED, 0 FAILED
+=================================================================
+B. Full Regression Test
+Running all 4 test suites:
+
+test_directives.py: 10/10 assertions PASSED
+test_parser.py: 37/37 assertions PASSED
+test_symtab.py: 26/26 assertions PASSED
+test_optable.py: 41/41 assertions PASSED
+
+Total: 114 tests passed, 0 failures, 0 regressions.
+
+ChatGPT:
+Ahh, I see what you're noticing! You're expecting Antigravity to fix existing code, but it's mostly appending new lines.
+Let me explain why.
+1. Why is it adding instead of removing?
+Because the OPTAB issue was a missing-feature problem, not an incorrect-code problem.
+Your existing 33 instructions were not necessarily wrong. The seven instructions were simply missing.
+So Antigravity did the correct thing here:
+
+Kept the existing 33 instructions.
+Added 7 new instructions.
+Created tests to verify them.
+
+Correct approach There was no reason to remove existing instructions.
+2. When should Antigravity remove or replace code?
+Consider our next issues:
+
+
+
+Problem
+Expected change
+
+
+
+Missing instructions
+Add entries
+
+
+Incorrect Format 2 addressing detection
+Modify existing parser logic
+
+
+Missing register validation
+Add validation to existing logic
+
+
+Invalid BYTE constants accepted
+Modify existing operand validation
+
+
+Invalid label names accepted
+Add label validation
+
+
+Incorrect SYMTAB input handling
+Modify existing methods
+
+
+For example, the Format 2 bug requires changing how _analyze_addressing() works, not simply adding another function somewhere.
+3. Was the OPTAB update successful?
+According to the report:
+
+7 instructions added.
+Existing instructions preserved.
+41 OPTAB test checks passed.
+114 total test checks passed across the four reported suites.
+
+That's a good result.
+One important distinction: the test report is Antigravity's reported result; I haven't independently inspected the actual source code.
+4. What I want you to do next
+Let's move to the second issue: the Format 2 versus indexed addressing bug.
+Give Antigravity this prompt:
+Fix the Format 2 indexed-addressing false-positive identified in the project audit.
+Inspect parser.py, especially the existing _analyze_addressing() function.
+The problem:
+A Format 2 instruction such as:
+COMPR A, X
+is incorrectly classified as indexed memory addressing because its second register is X.
+Expected behavior:
+
+has_index must be False.
+addressing_mode must not be INDEXED.
+The two operands must remain recognizable as register operands.
+
+Requirements:
+
+Modify the existing logic responsible for addressing classification.
+Do not add a separate workaround or duplicate addressing function.
+Use OPTAB instruction metadata to distinguish Format 2 from memory-reference instructions.
+Preserve legitimate indexed addressing, such as LDA BUFFER,X.
+Add regression tests for COMPR A,X and other relevant Format 2 instructions.
+Run all existing test suites.
+Explain exactly which existing code was changed and why.
+
+Do not modify unrelated modules or features.
+The principle from now on: When something is missing, we add it. When something is wrong, we fix the existing logic. We shouldn't keep accumulating workarounds.
+Send me the result when Antigravity finishes. 💪
+
+You:
+so should i say in the commit that optable update
+
+ChatGPT:
+Yes! Your commit should specifically mention the OPTAB update, because that's exactly what you changed.
+I recommend this structure:
+Commit title:
+Expand OPTAB with missing Format 2 instructions
+
+Commit description:
+- Added ADDR, COMPR, DIVR, MULR, RMO, SUBR and TIXR.
+- Defined their correct opcodes, instruction sizes and operand types.
+- Preserved all existing OPTAB entries.
+- Added test_optable.py to verify the new instructions.
+- Verified existing functionality through regression tests.
+
+Files included in this commit:
+
+src/optable.py
+test/test_optable.py
+
+Don't include the upcoming parser fixes in this commit.
+One important thing: write or adapt the final commit message in your own words, as required by your university.
+After committing, push to GitHub, and then we'll tackle the parser bug. 💪

@@ -1,0 +1,1971 @@
+Explain Assembler Project Steps (5)
+===================================
+
+ChatGPT:
+I reviewed Antigravity's report. Overall, your LITTAB implementation looks good, and I don't see a reason to rewrite it.
+There are, however, a few things worth improving before we move on.
+1. What is already correct?
+Good implementation
+
+Character and hexadecimal literal lengths are calculated correctly.
+Malformed literals are rejected.
+Duplicate literals reuse the same entry.
+Pending literals are tracked correctly.
+Addresses are stored as integers.
+The implementation follows the structure of your symtab.py.
+The implementation is ready to be used by Pass 1, subject to the small improvements below.
+
+2. What should we improve?
+I recommend adding tests for these cases:
+
+
+
+Test
+Priority
+
+
+
+Reject malformed literals
+High
+
+
+Assign address to unknown literal
+High
+
+
+Reject negative addresses
+Medium
+
+
+Reject non-integer addresses
+Medium
+
+
+Verify duplicate entries are the same object
+Medium
+
+
+Verify get_all() and in operator
+Low
+
+
+One additional issue: assign_address() currently allows an already allocated literal to receive a different address. We should prevent accidental reassignment because a literal should only be allocated once.
+3. Next task: Add LITTAB boundary tests
+Give Antigravity this prompt:
+We need to strengthen the tests for our SIC/XE Literal Table before committing it.
+This is a test-only task.
+1. Modify test/test_littab.py
+Add tests for:
+Malformed literals
+
+=Z'FF' should raise ValueError.
+=X'F' should raise ValueError.
+C'EOF' should raise ValueError.
+=X'G1' should raise ValueError.
+
+Address validation
+
+Assigning an address to an unknown literal should raise KeyError.
+Assigning a negative address should raise ValueError.
+Assigning a non-integer address should raise TypeError.
+Confirm that an assigned address is an integer.
+
+Additional behavior
+
+Adding an identical literal twice should return the exact same object (use is).
+An empty LiteralTable should return an empty list from get_pending().
+Test the in operator.
+Test get_all().
+Test a single-character literal such as =C'A', whose length should be 1.
+
+2. Important restrictions
+
+Modify only test/test_littab.py.
+Do not modify src/littab.py or any other production code.
+Do not change existing tests to hide failures.
+
+3. Run tests
+Run the LITTAB tests and report:
+
+Number of passed tests.
+Number of failed tests.
+Exact failing test names.
+Confirmation that production code was not modified.
+
+Stop after completing the tests.
+4. What happens after that?
+We'll follow the same process:
+
+Run the new tests.
+Fix any genuine implementation problems.
+Run the full test suite.
+Commit LITTAB.
+Begin Pass 1.
+
+Why Pass 1 next? Because this is where the components you've built finally work together: Parser, OPTAB, SYMTAB, LITTAB, and LOCCTR.
+We're getting close to the most important part of the assembler.
+
+You:
+give me the prompt to check
+
+ChatGPT:
+Use this prompt in Antigravity. The goal is to review the LITTAB tests and implementation without changing any code.
+Perform a thorough, read-only review of the current LITTAB implementation and its tests.
+Important: Do not modify, create, delete, or format any files. This is an inspection-only task.
+Please inspect:
+
+src/littab.py
+test/test_littab.py
+src/symtab.py for consistency with the existing project style.
+
+1. Run the LITTAB tests
+Run:
+pytest test/test_littab.py -v
+Report:
+
+Number of passed tests
+Number of failed tests
+Exact names of failed tests
+Failure reasons
+
+2. Review implementation correctness
+Check whether:
+
+Character literals such as =C'EOF' calculate their length correctly.
+Hex literals such as =X'F1A0' calculate their length correctly.
+Malformed literals are rejected.
+Duplicate literals are stored only once.
+get() returns the correct entry.
+get_pending() returns only unallocated literals in insertion order.
+assign_address() correctly assigns addresses.
+Unknown literal names, negative addresses, and non-integer addresses are handled correctly.
+Reassigning an already allocated literal is handled safely.
+Addresses are stored as integers.
+The implementation is consistent with the existing SymbolTable style.
+
+3. Check test coverage
+Identify whether the tests cover:
+
+Valid character and hexadecimal literals.
+Malformed literals.
+Duplicate insertion and object identity.
+Empty pending list.
+Unknown literal lookup and address assignment.
+Invalid addresses.
+Single-character literals.
+Membership and get_all() behavior, if implemented.
+
+4. Check the rest of the project
+Run the full test suite:
+pytest test/ -v
+Report the results for each test file separately.
+Do not fix anything. Do not add tests. Do not make improvements.
+5. Final report
+Organize your report into:
+
+Test results
+Implementation review
+Missing test coverage
+Bugs or risks found
+Recommended next step
+
+Be specific and refer to actual functions and test names. Do not claim something works unless you verified it.
+Once Antigravity gives you the report, paste it here. We’ll decide whether anything needs fixing before moving on to Pass 1.
+
+You:
+📎 [Attached file: Pasted markdown(1).md — MD, 11 KB]
+
+ChatGPT:
+I reviewed Antigravity’s report. The LITTAB implementation looks good, and its 55 tests all pass. No files were modified during the review.
+There is one important issue to address before starting Pass 1.
+1. LITTAB review
+55 passed · 0 failed
+The main functionality is working:
+
+Character and hexadecimal literal lengths are calculated correctly.
+Malformed literals are rejected.
+Duplicate literals return the same object.
+Pending literals are identified correctly.
+Addresses are stored as integers.
+get_all() returns a copy, protecting the internal table.
+
+There are two small improvements worth considering later:
+
+Prevent assigning a second address to an already allocated literal.
+Add a test verifying that pending literals retain insertion order.
+
+Neither is a blocker for the current LITTAB implementation.
+2. One issue: parser tests
+5 failures
+The five failures are all label-validation tests:
+
+1LOOP
+LOOP+1
+BUFFER,X
+START used as a label
+LDA used as a label
+
+The report says these are pre-existing. However, since label validation was previously implemented and supposedly committed, we should not assume these failures are expected.
+Before Pass 1, we should investigate why these tests are still failing.
+3. Next step
+Ask Antigravity to investigate the five failures without changing anything.
+Investigate the 5 failing label-validation tests in test/test_parser.py.
+Important: This is an inspection-only task. Do not modify, create, delete, or format any files.
+1. Inspect the relevant code
+
+Read the five failing tests.
+Inspect the label-validation implementation in src/parser.py.
+Check how parse_line() identifies and validates labels.
+Check how OPTAB and directive names are detected.
+
+2. Identify the exact problem
+For each failing test, explain:
+
+What input is being tested.
+What the parser currently returns.
+What the test expects.
+Why the implementation produces the wrong result.
+
+3. Verify valid labels
+Confirm that ordinary labels such as LOOP, LOOP1, LoopA, and BUFFER are still accepted.
+4. Check for unintended side effects
+Make sure the proposed correction will not break:
+
+Instructions without labels.
+Directives.
+Comments.
+Format 2 operands.
+Indexed addressing such as LDA BUFFER,X.
+
+5. Final report
+Give me:
+
+The exact root cause of each failure.
+Whether all five failures share the same underlying issue.
+Which file and function need correction.
+A recommended minimal fix.
+
+Do not implement the fix. Wait for approval.
+Once we understand those failures, we can fix them with a small test-driven change. Then we'll have a clean test baseline before starting Pass 1.
+
+You:
+All the runtime data is confirmed. Here is the complete inspection report.
+
+Inspection Report: 5 Failing Label-Validation Tests
+No files were modified.
+
+Root Cause — Single Underlying Issue
+All five failures share the exact same root cause: parse_line() extracts tokens[0] as the label (step 5, line 397) but then performs zero validation on the extracted string.
+After label = tokens[0] is set, the function immediately moves on to validate operation_token (step 7, lines 429–459). There is no call to any label-checking helper, no regex test on the label string, and no lookup of label.upper() against OPTAB or the directives table. Whatever string ends up in tokens[0] is accepted silently.
+
+Per-Test Analysis
+Test: "1LOOP   LDA     FIVE" — label starts with a digit
+
+
+
+Step
+What happens
+
+
+
+raw_line[0]
+'1' — not whitespace → has_label = True
+
+
+_tokenize_code
+produces ['1LOOP', 'LDA', 'FIVE']
+
+
+label = tokens[0]
+label = '1LOOP' — stored verbatim
+
+
+label validation
+none
+
+
+operation_token = tokens[1]
+'LDA' — found in OPTAB → valid instruction
+
+
+result
+is_valid=True, errors=[]
+
+
+Expected: is_valid=False, error message containing "label".
+
+Test: "LOOP+1  LDA     FIVE" — label contains +
+
+
+
+Step
+What happens
+
+
+
+raw_line[0]
+'L' → has_label = True
+
+
+_tokenize_code
+'+' is not whitespace and not a quote → appended to current_token. Produces ['LOOP+1', 'LDA', 'FIVE']
+
+
+label = tokens[0]
+label = 'LOOP+1' — stored verbatim
+
+
+label validation
+none
+
+
+result
+is_valid=True, errors=[]
+
+
+Expected: is_valid=False, error message containing "label".
+
+Test: "BUFFER,X LDA    FIVE" — label contains a comma
+
+
+
+Step
+What happens
+
+
+
+raw_line[0]
+'B' → has_label = True
+
+
+_tokenize_code
+',' and 'X' are not whitespace → appended. Produces ['BUFFER,X', 'LDA', 'FIVE']
+
+
+label = tokens[0]
+label = 'BUFFER,X' — stored verbatim
+
+
+label validation
+none
+
+
+operation_token
+'LDA' → valid instruction
+
+
+result
+is_valid=True, errors=[]
+
+
+Expected: is_valid=False, error message containing "label".
+Note: this case is unambiguous — BUFFER,X as a first token cannot be misread as a valid operand because it occupies tokens[0], not operand_tokens.
+
+Test: "START   START   1000" — directive name used as label
+
+
+
+Step
+What happens
+
+
+
+raw_line[0]
+'S' → has_label = True
+
+
+_tokenize_code
+['START', 'START', '1000']
+
+
+label = tokens[0]
+label = 'START'
+
+
+label validation
+none
+
+
+operation_token = tokens[1]
+'START' → is_directive('START') → True → is_directive_flag = True
+
+
+result
+is_valid=True, errors=[] — the directive is processed normally and the label is never examined
+
+
+Expected: is_valid=False, error message containing "label". The word START is a reserved directive name and must not be accepted as a user-defined label.
+
+Test: "LDA     LDA     FIVE" — instruction mnemonic used as label
+
+
+
+Step
+What happens
+
+
+
+raw_line[0]
+'L' → has_label = True
+
+
+_tokenize_code
+['LDA', 'LDA', 'FIVE']
+
+
+label = tokens[0]
+label = 'LDA'
+
+
+label validation
+none
+
+
+operation_token = tokens[1]
+'LDA' → found in OPTAB → is_instruction = True
+
+
+result
+is_valid=True, errors=[] — instruction parsed successfully, label never examined
+
+
+Expected: is_valid=False, error message containing "label". LDA is a reserved mnemonic and must not be accepted as a user-defined label.
+
+Valid Labels — Confirmed Correct
+Traced live against the running parser:
+
+
+
+Input
+label
+is_valid
+Verdict
+
+
+
+LOOP    LDA     FIVE
+'LOOP'
+True
+✅
+
+
+LOOP1   J       LOOP
+'LOOP1'
+True
+✅
+
+
+LoopA   STL     RETADR
+'LoopA'
+True
+✅
+
+
+BUFFER  RESB    4096
+'BUFFER'
+True
+✅
+
+
+All four pass and must continue to pass after the fix.
+
+Side-Effect Analysis
+The fix will add validation immediately after label = tokens[0] (line 397), appending to errors when the label is invalid. This location is only reached when has_label is True, so:
+
+
+
+Case
+has_label
+At risk?
+
+
+
+Instructions without labels (leading whitespace)
+False
+❌ No — validation block never entered
+
+
+Directives without labels
+False
+❌ No
+
+
+Full-line comments
+Returns early at line 356
+❌ No
+
+
+Format 2 operands (COMPR A,X)
+No label on these lines
+❌ No
+
+
+Indexed addressing (LDA BUFFER,X)
+Comma is in operand_tokens, not tokens[0]
+❌ No
+
+
+
+File and Function Requiring Correction
+File: src/parser.py
+   Function: parse_line(), step 5 — the block at lines 396–405.
+
+Recommended Minimal Fix
+Add a private helper _validate_label(label: str, errors: List[str]) -> None and call it immediately after label = tokens[0]. The helper should append to errors (not raise) so parsing continues to report any additional problems on the same line.
+The helper needs three checks, applied in order:
+1. Syntactic validity — must match ^[A-Za-z][A-Za-z0-9]*$
+python
+if not re.fullmatch(r'[A-Za-z][A-Za-z0-9]*', label):
+    errors.append(f"Invalid label '{label}': ...")
+return   # skip reserved-name checks; string is not a legal identifier
+This rejects 1LOOP (starts with digit), LOOP+1 (contains +), and BUFFER,X (contains ,) — covering three of the five cases.
+2. Reserved directive names — must not collide with DIRECTIVES
+python
+if is_directive(label.upper()):
+    errors.append(f"Invalid label '{label}': ...")
+This rejects START — covering the fourth case.
+3. Reserved instruction mnemonics — must not collide with OPTAB
+python
+if label.upper() in OPTAB:
+    errors.append(f"Invalid label '{label}': ...")
+This rejects LDA — covering the fifth case.
+Each error message must include the word "label" (case-insensitive) because all five failing tests use any("label" in e.lower() for e in errors) as their assertion. No maximum-length restriction should be imposed (explicitly excluded per earlier project decisions).
+
+ChatGPT:
+Good. This report confirms that the five failures have one simple root cause: parse_line() extracts labels but never validates them.
+The recommended fix is appropriately small. We should now implement it without touching unrelated parser functionality.
+One detail to watch: the correct regular expression is:
+r'^[A-Za-z][A-Za-z0-9]*$'
+
+The * allows zero or more letters or digits after the first letter.
+Next step: implement label validation
+Give Antigravity this prompt:
+Implement the label-validation fix in src/parser.py, based on the inspection report.
+Scope
+
+Modify only src/parser.py.
+Do not modify any tests.
+Do not change unrelated parsing behavior.
+Do not impose a maximum label length.
+
+1. Add a private validation helper
+Create:
+_validate_label(label: str, errors: List[str]) -> None
+It must perform these checks:
+A. Syntax validation
+A valid label must:
+
+Start with an English letter (A–Z or a–z).
+Contain only English letters and digits after the first character.
+
+Use this regular expression:
+^[A-Za-z][A-Za-z0-9]*$
+If invalid, append an error containing the word "label" and return without performing reserved-name checks.
+B. Reserved directive names
+Use the existing directive lookup mechanism to reject labels that match directive names, case-insensitively.
+C. Reserved instruction mnemonics
+Use the existing OPTAB to reject labels that match instruction mnemonics, case-insensitively.
+Do not create duplicate lists of directives or instructions.
+2. Integrate into parse_line()
+Immediately after the existing code extracts the label from tokens[0], call _validate_label().
+The helper must append errors rather than raise exceptions so the parser can continue checking the rest of the line.
+Preserve the original label spelling in the parsed result.
+3. Preserve existing behavior
+Do not break:
+
+Valid labels: LOOP, LOOP1, LoopA, BUFFER.
+Instructions without labels.
+Directives without labels.
+Comments.
+Format 2 operands such as COMPR A,X.
+Indexed addressing such as LDA BUFFER,X.
+Existing BYTE validation.
+Existing Format 2 validation.
+
+4. Run tests
+Run the parser tests and then the full test suite.
+Expected result:
+
+The five previously failing label-validation tests should pass.
+Existing parser tests should remain passing.
+Other test files should have no regressions.
+
+5. Report
+Tell me:
+
+What code changed.
+Which files were modified.
+Parser test results.
+Full test results.
+Whether any failures remain.
+
+Do not make additional improvements or changes outside this task.
+After this step: we'll review the implementation and test results together. If everything passes, your parser and LITTAB will be ready for the next major stage: Pass 1 — location counter, symbol handling, and literal allocation.
+
+You:
+Everything is green. Here's the full report:
+
+1. What Code Changed
+src/parser.py — two changes, nothing else:
+Change A — New helper added (43 lines inserted immediately before parse_line):
+python
+def _validate_label(label: str, errors: List[str]) -> None:
+Three sequential checks using only existing imports (re, is_directive, OPTAB):
+
+Regex ^[A-Za-z][A-Za-z0-9]*$ — rejects 1LOOP, LOOP+1, BUFFER,X; returns early on failure so reserved-name checks are skipped for syntactically illegal strings.
+is_directive(label.upper()) — rejects START (and any other directive name).
+label.upper() in OPTAB — rejects LDA (and any other instruction mnemonic).
+
+Change B — One line inserted inside parse_line(), step 5:
+python
+if has_label:
+    label = tokens[0]
+    _validate_label(label, errors)   # ← added
+if len(tokens) >= 2:
+No other lines in parse_line were touched.
+
+2. Files Modified
+
+
+
+File
+Change
+
+
+
+src/parser.py
++44 lines (helper + one call site)
+
+
+No test files were modified. No other source files were modified.
+
+3. Parser Test Results — 71 PASSED, 0 FAILED
+The five previously failing tests now pass:
+[PASS] Rejected label starting with digit (1LOOP)
+[PASS] Rejected label with special character (LOOP+1)
+[PASS] Rejected label with comma (BUFFER,X)
+[PASS] Rejected directive name used as label (START)
+[PASS] Rejected instruction mnemonic used as label (LDA)
+All four valid-label tests still pass: LOOP, LOOP1, LoopA, BUFFER. ✅
+
+4. Full Test Suite Results
+
+
+
+Suite
+Passed
+Failed
+
+
+
+test_parser.py
+71
+0 ✅
+
+
+test_littab.py
+55
+0 ✅
+
+
+test_optable.py
+53
+0 ✅
+
+
+test_symtab.py
+26
+0 ✅
+
+
+test_directives.py
+15
+0 ✅
+
+
+Total
+220
+0
+
+
+
+5. Remaining Failures
+None. The entire test suite passes clean for the first time.
+
+ChatGPT:
+Excellent! This is a major milestone in your SIC/XE assembler project.
+220 passed · 0 failed
+Your current components are now passing their tests:
+
+
+
+Component
+Passed
+
+
+
+Parser
+71
+
+
+LITTAB
+55
+
+
+OPTAB
+53
+
+
+SYMTAB
+26
+
+
+Directives
+15
+
+
+Total
+220
+
+
+What you've completed
+You now have:
+
+OPTAB — instruction mnemonics, opcodes, formats, and operand schemas.
+Register table — register names and their numeric codes.
+Directives table — supported assembler directives.
+Parser — separates source lines into labels, operations, and operands, with validation.
+SYMTAB — stores symbols and their addresses.
+LITTAB — stores literals, calculates their lengths, and tracks allocation status.
+
+You've also covered important validation cases: invalid registers, Format 2 numeric boundaries, BYTE constants, and invalid labels.
+What's next? Pass 1
+Next major milestone
+Pass 1 is where your assembler starts processing an entire assembly program.
+Its main responsibilities are:
+
+Maintain the Location Counter (LOCCTR).
+Assign addresses to instructions and data.
+Insert labels into SYMTAB.
+Recognize literals and add them to LITTAB.
+Allocate literals at LTORG and END.
+Calculate the program length.
+Produce an intermediate representation for Pass 2.
+
+My recommendation: Don't ask Antigravity to implement all of Pass 1 at once. First, let's understand the workflow, then write tests for the Location Counter and Pass 1 behavior before implementing anything.
+Also, keep your incremental Git commits up to date. Write your own commit messages in your own words, as required by your project guidelines.
+
+You:
+Let's begin Pass 1 of my Python SIC/XE assembler. Explain its purpose and workflow first, then guide me through writing tests before implementation. Keep the work incremental and avoid changing unrelated code.
+
+ChatGPT:
+Pass 1 — Understanding the first pass
+You've finished building the components that Pass 1 will use. Now we're going to connect them into the first actual assembler workflow.
+The most important idea is:
+Pass 1 assigns memory addresses and collects information. Pass 2 will use that information to generate machine code.
+Pass 1 does not need to generate the final object program. Its job is to understand where everything belongs in memory.
+1. What Pass 1 does
+Imagine this SIC/XE program:
+COPY    START   1000
+FIRST   STL     RETADR
+CLOOP   JSUB    RDREC
+        LDA     LENGTH
+        COMP    ZERO
+        JEQ     ENDFIL
+        LTORG
+RETADR  RESW    1
+LENGTH  RESW    1
+ZERO    WORD    0
+ENDFIL  RSUB
+        END     FIRST
+
+Pass 1 reads the source program from top to bottom and keeps track of the current memory address using a variable called LOCCTR (Location Counter).
+For every line, it determines:
+
+What operation or directive is being used.
+How many bytes that line occupies.
+What address the line starts at.
+Whether a label needs to be added to SYMTAB.
+Whether a literal needs to be added to LITTAB.
+
+For example, if the starting address is 1000:
+
+
+
+Statement
+Address
+Size
+Next LOCCTR
+
+
+
+FIRST STL RETADR
+1000
+3
+1003
+
+
+CLOOP JSUB RDREC
+1003
+3
+1006
+
+
+LDA LENGTH
+1006
+3
+1009
+
+
+COMP ZERO
+1009
+3
+100C
+
+
+These addresses are hexadecimal.
+Notice that Pass 1 does not need to know the final machine-code bytes to assign these addresses. It mainly needs the instruction format and the sizes of directives.
+
+ChatGPT:
+Pass 1 — Understanding the first pass
+You've finished building the components that Pass 1 will use. Now we're going to connect them into the first actual assembler workflow.
+The most important idea is:
+Pass 1 assigns memory addresses and collects information. Pass 2 will use that information to generate machine code.
+Pass 1 does not need to generate the final object program. Its job is to understand where everything belongs in memory.
+1. What Pass 1 does
+Imagine this SIC/XE program:
+COPY    START   1000
+FIRST   STL     RETADR
+CLOOP   JSUB    RDREC
+        LDA     LENGTH
+        COMP    ZERO
+        JEQ     ENDFIL
+        LTORG
+RETADR  RESW    1
+LENGTH  RESW    1
+ZERO    WORD    0
+ENDFIL  RSUB
+        END     FIRST
+
+Pass 1 reads the source program from top to bottom and keeps track of the current memory address using a variable called LOCCTR (Location Counter).
+For every line, it determines:
+
+What operation or directive is being used.
+How many bytes that line occupies.
+What address the line starts at.
+Whether a label needs to be added to SYMTAB.
+Whether a literal needs to be added to LITTAB.
+
+For example, if the starting address is 1000:
+
+
+
+Statement
+Address
+Size
+Next LOCCTR
+
+
+
+FIRST STL RETADR
+1000
+3
+1003
+
+
+CLOOP JSUB RDREC
+1003
+3
+1006
+
+
+LDA LENGTH
+1006
+3
+1009
+
+
+COMP ZERO
+1009
+3
+100C
+
+
+These addresses are hexadecimal.
+Notice that Pass 1 does not need to know the final machine-code bytes to assign these addresses. It mainly needs the instruction format and the sizes of directives.
+2. The workflow from beginning to end
+Here is the complete sequence Pass 1 should follow.
+
+  
+    
+      **Read a source line**  Get the line from the assembly file and pass it through your existing parser.
+</list-item>
+<list-item>
+  **Check the label**
+
+  If the line has a label, add it to SYMTAB with the current LOCCTR as its address. Detect duplicate labels.
+</list-item>
+<list-item>
+  **Determine the statement size**
+
+  Use OPTAB for instruction sizes. Use directive-specific rules for BYTE, WORD, RESB and RESW.
+</list-item>
+<list-item>
+  **Update LOCCTR**
+
+  Add the statement's size to the current address. Directives such as BASE and NOBASE do not increase it.
+</list-item>
+<list-item>
+  **Track literals**
+
+  Add literal operands to LITTAB. When LTORG appears, allocate all pending literals at the current LOCCTR and advance it.
+</list-item>
+<list-item>
+  **Finish at END**
+
+  Allocate any remaining literals, determine the entry address, and calculate the program length.
+</list-item>
+<list-item>
+  **Save intermediate information**
+
+  Preserve each parsed line and its assigned address so Pass 2 can use them later.
+</list-item>
+
+  
+This is the behavior specified by your project guide: Pass 1 uses OPTAB, LOCCTR, SYMTAB and LITTAB, preserves addresses and parsed fields for Pass 2, and determines program length after allocating the final literal pool. 
+3. Understand how each statement affects LOCCTR
+This is one of the most important parts of Pass 1.
+
+
+
+Statement
+LOCCTR increase
+
+
+
+Format 1 instruction
+1 byte
+
+
+Format 2 instruction
+2 bytes
+
+
+Format 3 instruction
+3 bytes
+
+
+Format 4 instruction
+4 bytes
+
+
+BYTE C'EOF'
+3 bytes
+
+
+BYTE X'F1A0'
+2 bytes
+
+
+WORD 5
+3 bytes
+
+
+RESB 10
+10 bytes
+
+
+RESW 3
+9 bytes
+
+
+BASE VALUE
+0 bytes
+
+
+NOBASE
+0 bytes
+
+
+LTORG
+Size of allocated literals
+
+
+END
+Size of remaining literals
+
+
+The guide also specifies that the address range is 00000 through FFFFF, and a word occupies three bytes. Your Pass 1 must eventually detect address overflow. 
+A small example
+Suppose your program begins at address 1000:
+COPY    START   1000
+FIRST   STL     RETADR
+        LDA     #5
+VALUE   WORD    10
+BUFFER  RESB    10
+        END     FIRST
+
+The address calculations would look like this:
+
+
+
+Line
+Address
+Size
+Next address
+
+
+
+START
+—
+0
+1000
+
+
+STL RETADR
+1000
+3
+1003
+
+
+LDA #5
+1003
+3
+1006
+
+
+WORD 10
+1006
+3
+1009
+
+
+RESB 10
+1009
+10
+1013
+
+
+END
+—
+0
+1013
+
+
+All addresses and sizes shown here are hexadecimal.
+The program length is:
+[
+1013_{16}-1000_{16}=13_{16}
+]
+So the program occupies 19 decimal bytes.
+Notice that RETADR is not defined in this example. That's okay for understanding Pass 1: a forward reference can be resolved later in Pass 2.
+
+4. How we'll implement it without rushing
+I recommend splitting Pass 1 into these stages:
+
+
+
+Stage
+What we'll build
+
+
+
+1
+Basic Pass 1 processing and LOCCTR
+
+
+2
+Label insertion into SYMTAB and duplicate detection
+
+
+3
+Directive sizes: BYTE, WORD, RESB, RESW
+
+
+4
+Literal handling and LTORG
+
+
+5
+END handling and final program length
+
+
+6
+Intermediate representation for Pass 2
+
+
+7
+Error handling and boundary tests
+
+
+We won't build all seven stages together.
+5. First task: inspect the existing interfaces
+Before writing tests, we need to know how your current ParsedLine, OPTAB, SYMTAB, and LITTAB actually work. I don't want to invent interfaces that conflict with your existing code.
+Give Antigravity this prompt:
+We are beginning Pass 1 of my Python SIC/XE assembler.
+This is an inspection-only task. Do not modify, create, delete, or format any files.
+I want to understand the existing code before writing Pass 1 tests.
+Inspect these files:
+
+src/parser.py
+src/optable.py
+src/directives.py
+src/symtab.py
+src/littab.py
+src/main.py
+Existing test files where relevant.
+
+Report the following:
+
+ParsedLine
+
+What fields does it contain?
+How do I access its label, operation, operand, addressing mode, and validation errors?
+How are comments and blank lines represented?
+
+
+OPTAB
+
+How do I retrieve an instruction's size?
+What type of value represents Format 1, 2, 3, or 4?
+How is a + Format 4 instruction represented?
+
+
+SYMTAB
+
+How do I insert a label and address?
+How are duplicate labels handled?
+How do I retrieve a symbol's address?
+
+
+LITTAB
+
+How do I add a literal?
+How do I retrieve pending literals?
+How do I assign an address?
+How do I obtain its length?
+
+
+Project structure
+
+Is there already a Pass 1 module or related implementation?
+Is main.py still empty?
+Which existing test runner should we use?
+
+
+
+Final recommendation
+Suggest the smallest reasonable Pass 1 interface and explain how it should interact with the existing components.
+Do not implement Pass 1.
+Do not write tests yet.
+Do not change anything.
+I will review your report before we decide on the first test.
+Why are we doing this first? Because good tests should test the actual interfaces of your project, not an imaginary design.
+Once you share Antigravity's report, we'll write the first Pass 1 tests only. No production code until those tests are ready.
+
+ChatGPT:
+2. The workflow from beginning to end
+Here is the complete sequence Pass 1 should follow.
+
+  
+    
+      **Read a source line**  Get the line from the assembly file and pass it through your existing parser.
+</list-item>
+<list-item>
+  **Check the label**
+
+  If the line has a label, add it to SYMTAB with the current LOCCTR as its address. Detect duplicate labels.
+</list-item>
+<list-item>
+  **Determine the statement size**
+
+  Use OPTAB for instruction sizes. Use directive-specific rules for BYTE, WORD, RESB and RESW.
+</list-item>
+<list-item>
+  **Update LOCCTR**
+
+  Add the statement's size to the current address. Directives such as BASE and NOBASE do not increase it.
+</list-item>
+<list-item>
+  **Track literals**
+
+  Add literal operands to LITTAB. When LTORG appears, allocate all pending literals at the current LOCCTR and advance it.
+</list-item>
+<list-item>
+  **Finish at END**
+
+  Allocate any remaining literals, determine the entry address, and calculate the program length.
+</list-item>
+<list-item>
+  **Save intermediate information**
+
+  Preserve each parsed line and its assigned address so Pass 2 can use them later.
+</list-item>
+
+  
+This is the behavior specified by your project guide: Pass 1 uses OPTAB, LOCCTR, SYMTAB and LITTAB, preserves addresses and parsed fields for Pass 2, and determines program length after allocating the final literal pool. 
+3. Understand how each statement affects LOCCTR
+This is one of the most important parts of Pass 1.
+
+
+
+Statement
+LOCCTR increase
+
+
+
+Format 1 instruction
+1 byte
+
+
+Format 2 instruction
+2 bytes
+
+
+Format 3 instruction
+3 bytes
+
+
+Format 4 instruction
+4 bytes
+
+
+BYTE C'EOF'
+3 bytes
+
+
+BYTE X'F1A0'
+2 bytes
+
+
+WORD 5
+3 bytes
+
+
+RESB 10
+10 bytes
+
+
+RESW 3
+9 bytes
+
+
+BASE VALUE
+0 bytes
+
+
+NOBASE
+0 bytes
+
+
+LTORG
+Size of allocated literals
+
+
+END
+Size of remaining literals
+
+
+The guide also specifies that the address range is 00000 through FFFFF, and a word occupies three bytes. Your Pass 1 must eventually detect address overflow. 
+A small example
+Suppose your program begins at address 1000:
+COPY    START   1000
+FIRST   STL     RETADR
+        LDA     #5
+VALUE   WORD    10
+BUFFER  RESB    10
+        END     FIRST
+
+The address calculations would look like this:
+
+
+
+Line
+Address
+Size
+Next address
+
+
+
+START
+—
+0
+1000
+
+
+STL RETADR
+1000
+3
+1003
+
+
+LDA #5
+1003
+3
+1006
+
+
+WORD 10
+1006
+3
+1009
+
+
+RESB 10
+1009
+10
+1013
+
+
+END
+—
+0
+1013
+
+
+All addresses and sizes shown here are hexadecimal.
+The program length is:
+[
+1013_{16}-1000_{16}=13_{16}
+]
+So the program occupies 19 decimal bytes.
+Notice that RETADR is not defined in this example. That's okay for understanding Pass 1: a forward reference can be resolved later in Pass 2.
+
+4. How we'll implement it without rushing
+I recommend splitting Pass 1 into these stages:
+
+
+
+Stage
+What we'll build
+
+
+
+1
+Basic Pass 1 processing and LOCCTR
+
+
+2
+Label insertion into SYMTAB and duplicate detection
+
+
+3
+Directive sizes: BYTE, WORD, RESB, RESW
+
+
+4
+Literal handling and LTORG
+
+
+5
+END handling and final program length
+
+
+6
+Intermediate representation for Pass 2
+
+
+7
+Error handling and boundary tests
+
+
+We won't build all seven stages together.
+5. First task: inspect the existing interfaces
+Before writing tests, we need to know how your current ParsedLine, OPTAB, SYMTAB, and LITTAB actually work. I don't want to invent interfaces that conflict with your existing code.
+Give Antigravity this prompt:
+We are beginning Pass 1 of my Python SIC/XE assembler.
+This is an inspection-only task. Do not modify, create, delete, or format any files.
+I want to understand the existing code before writing Pass 1 tests.
+Inspect these files:
+
+src/parser.py
+src/optable.py
+src/directives.py
+src/symtab.py
+src/littab.py
+src/main.py
+Existing test files where relevant.
+
+Report the following:
+
+ParsedLine
+
+What fields does it contain?
+How do I access its label, operation, operand, addressing mode, and validation errors?
+How are comments and blank lines represented?
+
+
+OPTAB
+
+How do I retrieve an instruction's size?
+What type of value represents Format 1, 2, 3, or 4?
+How is a + Format 4 instruction represented?
+
+
+SYMTAB
+
+How do I insert a label and address?
+How are duplicate labels handled?
+How do I retrieve a symbol's address?
+
+
+LITTAB
+
+How do I add a literal?
+How do I retrieve pending literals?
+How do I assign an address?
+How do I obtain its length?
+
+
+Project structure
+
+Is there already a Pass 1 module or related implementation?
+Is main.py still empty?
+Which existing test runner should we use?
+
+
+
+Final recommendation
+Suggest the smallest reasonable Pass 1 interface and explain how it should interact with the existing components.
+Do not implement Pass 1.
+Do not write tests yet.
+Do not change anything.
+I will review your report before we decide on the first test.
+Why are we doing this first? Because good tests should test the actual interfaces of your project, not an imaginary design.
+Once you share Antigravity's report, we'll write the first Pass 1 tests only. No production code until those tests are ready.
+
+You:
+All verified. Here is the complete inspection report.
+Pass 1 Pre-Implementation Inspection Report
+
+ParsedLine — Full Field Reference
+
+Defined in src/parser.py, lines 33–84.
+All fields
+Field	Type	Purpose
+line_num	int	1-based source line number
+original_text	str	Unmodified raw line as read from file
+label	Optional[str]	Label token, original case preserved (e.g. "FIRST", "LoopA")
+operation	Optional[str]	Operation token verbatim from source (e.g. "+JSUB", "LDA")
+base_mnemonic	Optional[str]	Uppercased mnemonic without + prefix (e.g. "LDA", "JSUB") — use this for OPTAB lookups
+operand	Optional[str]	Normalized operand string (spaces around commas collapsed, inline comment stripped)
+comment	Optional[str]	Inline or full-line comment text, or None
+is_empty	bool	True for blank lines
+is_comment	bool	True for full-line comment lines (start with .)
+is_instruction	bool	True when base_mnemonic resolves in OPTAB
+is_directive	bool	True when base_mnemonic is a directive name
+is_extended	bool	True when operation starts with + (Format 4)
+addressing_mode	str	'SIMPLE', 'IMMEDIATE', 'INDIRECT', 'INDEXED', or 'NONE'
+has_index	bool	True when ,X indexing is detected
+is_literal	bool	True when operand starts with =
+errors	List[str]	All validation errors; empty list → line is valid
+is_valid (property)	bool	len(self.errors) == 0
+Key access patterns for Pass 1
+python
+Skip lines that need no LOCCTR work
+if p.is_empty or p.is_comment or not p.is_valid:
+    continue
+Label → SYMTAB
+if p.label:
+    symtab.insert(p.label, locctr, p.line_num)
+Determine instruction size
+if p.is_instruction:
+    size = OPTAB[p.base_mnemonic]["size"]
+    if p.is_extended:
+        size = 4          # Format 4 overrides the base size of 3
+Literal → LITTAB
+if p.is_literal:
+    littab.add(p.operand)
+Comments and blank lines
+Full-line comment: is_comment=True, is_empty=False, is_instruction=False, is_directive=False. The comment text is in .comment.
+Blank line: is_empty=True, everything else False/None.
+Both must be skipped entirely by Pass 1 — they contribute nothing to LOCCTR.
+2. OPTAB — Full Reference
+Defined in src/optable.py, a plain dict[str, dict]. 43 entries total.
+Entry structure
+python
+OPTAB["LDA"]   = {"opcode": "00", "size": 3, "operand": "m"}
+OPTAB["CLEAR"] = {"opcode": "B4", "size": 2, "operand": "r"}
+OPTAB["RSUB"]  = {"opcode": "4C", "size": 3, "operand": None}
+size value	Meaning
+2	Format 2 — always 2 bytes
+3	Format 3 — 3 bytes normally, 4 bytes if is_extended is True
+There is no Format 1 entry in the current OPTAB (all current instructions are Format 2 or Format 3). There is no Format 4 marker in OPTAB — Format 4 is signalled purely by ParsedLine.is_extended. The size for a +JSUB line is computed by Pass 1 as:
+python
+size = OPTAB[p.base_mnemonic]["size"]   # → 3
+if p.is_extended:
+    size = 4
+Operand type codes
+operand value	Meaning
+"m"	Memory reference (Format 3/4)
+"r"	Single register
+"r,r"	Two registers
+"r,n"	Register + numeric count (SHIFTL, SHIFTR)
+"n"	Numeric only (SVC)
+None	No operand (RSUB)
+3. SYMTAB — Full Reference
+Defined in src/symtab.py.
+python
+Insert a new symbol
+symtab.insert(name: str, address: int|str, line_num: int) -> SymbolEntry
+Retrieve address (returns int or None)
+symtab.lookup(name: str) -> Optional[int]
+Check existence
+name in symtab          # via contains
+symtab.exists(name)
+Full entry
+symtab.get_entry(name) -> Optional[SymbolEntry]
+Duplicate handling: insert() raises DuplicateSymbolError (a custom exception) if the same name (case-insensitively) is inserted twice. Pass 1 must try/except DuplicateSymbolError and record it as an error.
+Case behaviour: All names are stored and looked up uppercase internally (name.strip().upper()). The original case of the label is normalised on the way in.
+Address input: accepts an int or a hex string ("1000" or "0x1000").
+
+LITTAB — Full Reference
+
+Defined in src/littab.py.
+python
+Add a literal (deduplicates by exact spelling)
+littab.add(name: str) -> LiteralEntry          # raises ValueError if malformed
+Retrieve by name
+littab.get(name: str) -> Optional[LiteralEntry]
+All unallocated entries, in insertion order
+littab.get_pending() -> List[LiteralEntry]
+Assign an address
+littab.assign_address(name: str, address: int) -> None
+raises KeyError for unknown name, TypeError for non-int, ValueError for negative
+Length is on the entry
+entry.length   # int — bytes
+entry.address  # int or None
+entry.name     # e.g. "=C'EOF'"
+Pass 1 feeds p.operand directly to littab.add() when p.is_literal is True (the operand already contains the full =C'EOF' or =X'05' string). At each LTORG or END, Pass 1 iterates littab.get_pending() and calls assign_address(entry.name, locctr) for each, advancing locctr by entry.length.
+
+Project Structure
+Path	Status
+src/parser.py	✅ Complete — parse_line, parse_source, parse_file
+src/optable.py	✅ Complete — 43-entry OPTAB dict
+src/directives.py	✅ Complete — 9 directives + is_directive()
+src/symtab.py	✅ Complete — SymbolTable, SymbolEntry, DuplicateSymbolError
+src/littab.py	✅ Complete — LiteralTable, LiteralEntry
+src/regsetertable.py	✅ Complete — REGTAB dict
+src/main.py	❌ Empty
+src/pass1.py	❌ Does not exist
+test/test_pass1.py	❌ Does not exist
+
+Test runner: The project uses a custom run_tests() runner (not pytest — pytest is not installed). All five existing test files follow the same pattern: a module-level assert_test(condition, name, details) function accumulating pass/fail counts, printed output, and sys.exit(1) on any failure. Pass 1 tests must follow this exact convention.
+Recommended Pass 1 Interface
+Based on the inspection, the smallest reasonable interface for src/pass1.py is a single function:
+python
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result
+Accepts the already-parsed list (from parse_source or parse_file) so Pass 1 never re-parses — it only walks the structured data.
+Pass1Result — a simple dataclass
+python
+@dataclass
+class Pass1Result:
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate: List[IntermediateRecord]  # one per non-blank, non-comment line
+    program_name: str           # from START label
+    start_address: int          # from START operand (hex string → int)
+    program_length: int         # final LOCCTR − start_address
+    errors: List[str]           # all Pass 1 errors accumulated
+IntermediateRecord — one row of the intermediate file
+python
+@dataclass
+class IntermediateRecord:
+    line_num: int
+    locctr: int                 # address of this line
+    parsed: ParsedLine          # the original parsed line, for Pass 2
+LOCCTR advancement rules (from the standard algorithm)
+Line type	LOCCTR increment
+START	Set locctr = int(operand, 16)
+Instruction, is_extended=False	+= OPTAB[base_mnemonic]["size"] (2 or 3)
+Instruction, is_extended=True	+= 4
+BYTE C'...'	+= len(content)
+BYTE X'...'	+= len(content) // 2
+WORD	+= 3
+RESB n	+= int(operand)
+RESW n	+= int(operand) * 3
+LTORG	Allocate all pending literals; advance by their combined lengths
+END	Allocate remaining pending literals; record program length
+BASE, NOBASE	No LOCCTR change
+comment, blank	Skip entirely
+Interaction diagram
+Why this shape
+parse_source already exists and is tested — Pass 1 consumes its output, never the raw text.
+SymbolTable and LiteralTable are instantiated fresh inside run_pass1 so each call is stateless from the caller's perspective.
+Returning the full Pass1Result object (rather than side-effecting globals) makes unit testing trivial — call run_pass1(parse_source(snippet)) and assert against the returned tables.
+Errors are accumulated in a list rather than raising exceptions so a single pass can report all problems in the source, not just the first one.
+
+ChatGPT:
+Great. This is a solid inspection report. We now know how the existing modules communicate, so we can start designing Pass 1 tests without guessing at their interfaces.
+I agree with Antigravity's proposed run_pass1() interface. Returning a result object is a good design because it lets us inspect the symbol table, literal table, intermediate records, program length, and errors without relying on global variables.
+There is one important decision: we will build Pass 1 in small stages, not implement the entire algorithm immediately.
+Stage 1 — Basic LOCCTR and intermediate records
+For the first stage, we'll test only:
+
+Reading already-parsed lines.
+Setting LOCCTR from START.
+Calculating instruction sizes.
+Handling Format 4 instructions.
+Recording each line's address.
+Calculating program length.
+Starting at address zero when START is absent.
+
+We will leave literal allocation, directive sizes, and duplicate-symbol handling for later stages.
+1. Understand the first test
+Consider this program:
+COPY    START   1000
+        CLEAR   X
+        LDA     VALUE
+        +JSUB   RDREC
+        END
+
+The expected address calculation is:
+
+
+
+Statement
+Address
+Size
+Next LOCCTR
+
+
+
+START
+1000
+0
+1000
+
+
+CLEAR X
+1000
+2
+1002
+
+
+LDA VALUE
+1002
+3
+1005
+
+
++JSUB RDREC
+1005
+4
+1009
+
+
+END
+1009
+0
+1009
+
+
+
+  **Expected result**
+  
+    
+      Starting address
+      
+    
+    
+      Program length
+      
+    
+  
+  
+  **Intermediate addresses**
+START → 1000
+CLEAR → 1000
+LDA → 1002
++JSUB → 1005
+END → 1009
+
+Notice that +JSUB occupies four bytes even though its OPTAB entry has a size of three. The extended flag tells Pass 1 to use four.
+2. The first tests we should write
+We'll create test/test_pass1.py, following your existing custom test-runner convention.
+
+
+
+Test
+Expected behavior
+
+
+
+START address
+LOCCTR starts at hexadecimal 1000
+
+
+Format 2
+CLEAR advances LOCCTR by 2
+
+
+Format 3
+LDA advances LOCCTR by 3
+
+
+Format 4
++JSUB advances LOCCTR by 4
+
+
+Intermediate records
+Every source statement has its correct address
+
+
+Program length
+Final LOCCTR minus starting address
+
+
+No START
+Initial address defaults to zero
+
+
+For now, these tests will use valid source statements only. We don't want error handling or literal pools complicating our first milestone.
+3. Your Antigravity prompt — tests only
+We are beginning Stage 1 of Pass 1 for my Python SIC/XE assembler.
+This is a TEST-FIRST task.
+Important: Do not implement Pass 1 or modify any production files.
+1. Inspect existing conventions
+Before writing tests, inspect:
+
+test/test_parser.py
+test/test_symtab.py
+test/test_littab.py
+src/parser.py
+
+Follow the existing custom test-runner convention. Do not use pytest.
+Check the actual parse_source() signature and use the correct existing parsing interface.
+2. Create test/test_pass1.py
+Write tests for the proposed interface:
+run_pass1(parsed_lines)
+The expected result structure is:
+
+symtab
+littab
+intermediate
+program_name
+start_address
+program_length
+errors
+
+Each intermediate record should contain:
+
+line_num
+locctr
+parsed
+
+Do not create the production module yet.
+3. Test cases
+Test A — START and instruction sizes
+Use this source:
+COPY    START   1000
+        CLEAR   X
+        LDA     VALUE
+        +JSUB   RDREC
+        END
+
+Expected:
+
+Program name: COPY
+Starting address: 0x1000
+CLEAR address: 0x1000
+LDA address: 0x1002
++JSUB address: 0x1005
+END address: 0x1009
+Program length: 0x9
+No errors.
+
+Test B — Format 2 size
+Verify that a Format 2 instruction advances LOCCTR by exactly 2 bytes.
+Test C — Format 3 size
+Verify that a Format 3 instruction advances LOCCTR by exactly 3 bytes.
+Test D — Format 4 size
+Verify that an extended instruction advances LOCCTR by exactly 4 bytes.
+Test E — Program without START
+Use a valid program without a START directive.
+Verify:
+
+Starting address defaults to 0.
+The first instruction starts at address 0.
+Program length is calculated correctly.
+
+4. Important restrictions
+
+Modify only test/test_pass1.py.
+Do not create src/pass1.py.
+Do not modify main.py.
+Do not modify existing tests.
+Do not change OPTAB, SYMTAB, LITTAB, or parser behavior.
+Do not implement any production code.
+
+5. Report
+After writing the tests:
+
+List the tests created.
+Explain the expected results.
+Run the new test file if possible.
+Report the expected import error if src/pass1.py does not exist yet.
+Confirm that no production files were modified.
+
+Stop after completing the tests.
+4. What happens after that?
+We'll review the tests together. If they're correct, we'll move to the implementation of the basic LOCCTR workflow only.
+We will not touch LTORG, literal pools, or complex directives yet.
+Send me Antigravity's test report when it's finished.
+
+You:
+ill take a break
+
+ChatGPT:
+Absolutely! You've made excellent progress today.
+You've completed the foundational components, reached 220 passing tests, and planned the first stage of Pass 1.
+Take your time and enjoy the break. When you're back, we'll pick up exactly where we stopped: writing Pass 1 tests first, without touching production code. 
+No need to rush — understanding what you're building is just as important as getting it working. 😊
+
+You:
+aprox how many percent are we done
+
+ChatGPT:
+I'd estimate we're approximately 30% done with the entire SIC/XE assembler project.
+Here's my rough breakdown:
+
+
+
+Component
+Status
+
+
+
+Project setup, GitHub, folders
+Done
+
+
+OPTAB, register table, directives
+Done
+
+
+Parser and validation
+Done
+
+
+SYMTAB and LITTAB
+Done
+
+
+Pass 1
+Not started
+
+
+Pass 2
+Not started
+
+
+Object program generation
+Not started
+
+
+CLI integration and debugging
+Not started
+
+
+Final tests and documentation
+Not started
+
+
+Screenshots and submission preparation
+Not started
+
+
+Why only 30%? The foundation is in good shape, but Pass 1 and Pass 2 are the main parts of the assembler. They involve address assignment, symbol resolution, instruction encoding, and object-code generation.
+The good news: we've already handled a lot of the groundwork, and the reported 220 passing tests give us a solid starting point.
+My estimate is that we're around 30% through the project, not 30% through the difficulty. Some of the hardest work is still ahead, but we're building it incrementally. 💪
+
+You:
+all these tests were usless the tests the project needs is like a table thas it and i only need 3 during the enitre code and format 3 and 4 were missing
+
+ChatGPT:
+You're right to challenge that. I made the testing process bigger than it needed to be, and I shouldn't have used the number of passing test assertions to make the project sound further along than it is.
+There is an important distinction in your project guide:
+
+/test/actual is for the final three sample assembly programs used for assessment.
+/test is for additional tests performed during development. 
+
+So we do need to prepare three proper final sample programs, but we don't need to keep creating huge collections of tests for every small feature. Our 220 passing assertions are development checks, not 220 project requirements.
+
+ChatGPT:
+You're right to challenge that. I made the testing process bigger than it needed to be, and I shouldn't have used the number of passing test assertions to make the project sound further along than it is.
+There is an important distinction in your project guide:
+
+/test/actual is for the final three sample assembly programs used for assessment.
+/test is for additional tests performed during development. 
+
+So we do need to prepare three proper final sample programs, but we don't need to keep creating huge collections of tests for every small feature. Our 220 passing assertions are development checks, not 220 project requirements.
+One correction from the guide, though: it actually requires at least four developmental tests in /test/, in addition to the three final sample programs in /test/actual. 
+About Format 3 and Format 4
+You're right that we haven't tested their most important behavior yet:
+
+Format 3: PC-relative and base-relative displacement calculation, addressing flags, and encoding.
+Format 4: Extended instruction encoding, 20-bit address field, and relocation modification records.
+
+The earlier tests I proposed only checked that instructions advance LOCCTR by the correct number of bytes. They did not test actual machine-code encoding. 
+Here's how we'll change our approach
+
+Stop expanding the existing test suites unnecessarily.
+Focus on implementing Pass 1 and Pass 2.
+Make sure Format 3 and Format 4 are properly implemented and covered.
+Prepare the three final assembly programs so they collectively cover the required cases.
+Keep only the minimum four developmental tests required by the guide, alongside any useful existing tests.
+
+And I want to correct my earlier estimate: 30% was only a rough guess, not a reliable measurement of completed project requirements.
+We'll prioritize finishing the actual assembler rather than accumulating test counts.
+
+ChatGPT:
+One correction from the guide, though: it actually requires at least four developmental tests in /test/, in addition to the three final sample programs in /test/actual. 
+About Format 3 and Format 4
+You're right that we haven't tested their most important behavior yet:
+
+Format 3: PC-relative and base-relative displacement calculation, addressing flags, and encoding.
+Format 4: Extended instruction encoding, 20-bit address field, and relocation modification records.
+
+The earlier tests I proposed only checked that instructions advance LOCCTR by the correct number of bytes. They did not test actual machine-code encoding. 
+Here's how we'll change our approach
+
+Stop expanding the existing test suites unnecessarily.
+Focus on implementing Pass 1 and Pass 2.
+Make sure Format 3 and Format 4 are properly implemented and covered.
+Prepare the three final assembly programs so they collectively cover the required cases.
+Keep only the minimum four developmental tests required by the guide, alongside any useful existing tests.
+
+And I want to correct my earlier estimate: 30% was only a rough guess, not a reliable measurement of completed project requirements.
+We'll prioritize finishing the actual assembler rather than accumulating test counts.
+
+You:
+i added format 3 and 4 in the optable and removed all the tests
+
+ChatGPT:
+Okay. That simplifies our next steps considerably.
+Let's reset our understanding of the current project:
+
+OPTAB: Format 3 and Format 4 instructions have now been added.
+Development tests: You've removed the previous test files.
+Pass 1: Not implemented yet.
+Pass 2: Not implemented yet.
+Object-code generation: Not implemented yet.
+
+One important distinction: adding Format 3 and 4 instructions to OPTAB doesn't mean their encoding is implemented. OPTAB tells the assembler which opcode and format to use; Pass 2 will still need to generate the actual machine code.
+What I recommend next
+Let's continue with Pass 1, but keep testing minimal.
+We'll use:
+
+One focused developmental test for Pass 1.
+One for Pass 2 and instruction encoding.
+One for object records and relocation.
+One for error handling.
+
+Then we'll prepare the three final .asm samples in test/actual.
+Before continuing: Did you remove only the test files, or did you also remove the test/ folder itself?
+
+If you want, I can:
+
+Write minimal Pass 1 test with Format 3/4 from new OPTAB
+Draft Pass 2 test focusing on Format 3/4 instruction encoding
+Plan minimal test coverage for object code and error cases

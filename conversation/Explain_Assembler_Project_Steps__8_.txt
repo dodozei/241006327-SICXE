@@ -1,0 +1,1512 @@
+Explain Assembler Project Steps (8)
+===================================
+
+ChatGPT:
+Great. We'll use the signed 24-bit range for WORD: -8,388,608 to 8,388,607.
+Next, let's implement only the four data directives in src/pass1.py. Give Antigravity this task:
+Implement Pass 1 support for the following four directives in src/pass1.py only:
+
+BYTE
+
+C'...': size = number of characters inside the quotes.
+X'...': size = number of hexadecimal digits divided by 2.
+Rely on the existing parser validation for malformed BYTE constants.
+
+
+WORD
+
+Always occupies 3 bytes.
+Accept decimal integer values only.
+Valid range: -8,388,608 through 8,388,607, inclusive.
+Reject values outside this range or invalid numeric operands.
+
+
+RESB
+
+Reserve the specified number of bytes.
+Accept non-negative decimal integers, including zero.
+
+
+RESW
+
+Reserve the specified number of words.
+Accept non-negative decimal integers, including zero.
+Each word occupies 3 bytes.
+
+
+
+Implementation requirements:
+
+Record the current LOCCTR in the intermediate record for each statement.
+Insert a label into SYMTAB at the statement's starting address, provided the statement is valid and allocation does not overflow.
+Advance LOCCTR by the calculated size.
+Check address overflow using the existing Pass 1 address limits.
+If an operand is invalid, report an error and do not insert its label or advance LOCCTR.
+If allocation would overflow, report an error and do not insert its label or advance LOCCTR.
+Preserve existing instruction and START/END behavior.
+Keep the existing Pass1Result and IntermediateRecord structures.
+Do not modify parser.py, optable.py, symtab.py, littab.py, or any unrelated files.
+Do not implement literal allocation or other directives in this task.
+Do not create a large test suite, commit, or push anything.
+
+Before editing, inspect the current pass1.py and explain briefly how you will integrate these four directives into its existing flow. Then implement only this task.
+When Antigravity finishes, share its summary and the updated code with me. We'll inspect it before moving on.
+
+You:
+Integration Architecture in src/pass1.py
+The directives BYTE, WORD, RESB, and RESW were integrated into run_pass1() directly following the START and END handlers and prior to instruction processing:
+Intermediate Record: For every statement (including invalid lines), an IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line) is recorded at the line's starting LOCCTR.
+Syntactic & Semantic Validation:
+If line.is_valid is False, parsing errors are preserved, and neither label insertion nor LOCCTR advancement occurs.
+For valid lines, directive-specific operand parsing determines memory allocation size.
+Address Overflow & SYMTAB Insertion:
+Validates that record_locctr + size <= MAX_LOCCTR (0x100000). If memory overflows, an error is reported and allocation halts.
+On successful allocation, if a label is present, it is inserted into SYMTAB at record_locctr (catching DuplicateSymbolError).
+locctr is incremented by size.
+Implementation Details
+
+BYTE
+C'...': size = len(content) (1 byte per ASCII character inside quotes).
+X'...': size = len(content) // 2 (2 hex digits per byte).
+Relies on parser validation for character/hex formatting and balances quotes.
+WORD
+Validates operand as a decimal integer string matching r"^[+-]?\d+$".
+Validates the 24-bit signed integer range: WORD_MIN = -8_388_608 to WORD_MAX = 8_388_607.
+Values outside this range or non-decimal operands are reported as errors.
+On valid operands, size = 3.
+RESB
+Validates operand as a non-negative decimal integer matching r"^+?\d+$".
+Supports count
+≥
+0
+≥0.
+size = count.
+RESW
+Validates operand as a non-negative decimal integer matching r"^+?\d+$".
+Supports count
+≥
+0
+≥0.
+size = count * 3.
+Modified Section in src/pass1.py
+python
+ # 4. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+ if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
+     record_locctr = locctr
+     intermediate_records.append(
+         IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+     )
+     if line.is_valid:
+         size: Optional[int] = None
+         if line.base_mnemonic == "BYTE":
+             # BYTE: C'...' or X'...'; relies on parser validation
+             if line.operand:
+                 match = re.fullmatch(r"([CcXx])'(.*)'", line.operand.strip())
+                 if match:
+                     prefix = match.group(1).upper()
+                     content = match.group(2)
+                     if prefix == "C":
+                         size = len(content)
+                     elif prefix == "X":
+                         size = len(content) // 2
+                 else:
+                     errors.append(
+                         f"Invalid BYTE constant format '{line.operand}' on line {line.line_num}."
+                     )
+             else:
+                 errors.append(f"Missing operand for BYTE directive on line {line.line_num}.")
+         elif line.base_mnemonic == "WORD":
+             # WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
+             if line.operand is None:
+                 errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
+             else:
+                 op_str = line.operand.strip()
+                 if not re.fullmatch(r"[+-]?\d+", op_str):
+                     errors.append(
+                         f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                     )
+                 else:
+                     try:
+                         val = int(op_str, 10)
+                         if WORD_MIN <= val <= WORD_MAX:
+                             size = 3
+                         else:
+                             errors.append(
+                                 f"WORD value {val} on line {line.line_num} out of valid range "
+                                 f"({WORD_MIN} through {WORD_MAX})."
+                             )
+                     except ValueError:
+                         errors.append(
+                             f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                         )
+         elif line.base_mnemonic == "RESB":
+             # RESB: reserves specified bytes; non-negative decimal integers only
+             if line.operand is None:
+                 errors.append(f"Missing operand for RESB directive on line {line.line_num}.")
+             else:
+                 op_str = line.operand.strip()
+                 if not re.fullmatch(r"+?\d+", op_str):
+                     errors.append(
+                         f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}. "
+                         "Expected non-negative decimal integer."
+                     )
+                 else:
+                     try:
+                         count = int(op_str, 10)
+                         if count < 0:
+                             errors.append(
+                                 f"Invalid RESB count {count} on line {line.line_num}. Count must be non-negative."
+                             )
+                         else:
+                             size = count
+                     except ValueError:
+                         errors.append(
+                             f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}."
+                         )
+         elif line.base_mnemonic == "RESW":
+             # RESW: reserves specified words (each 3 bytes); non-negative decimal integers only
+             if line.operand is None:
+                 errors.append(f"Missing operand for RESW directive on line {line.line_num}.")
+             else:
+                 op_str = line.operand.strip()
+                 if not re.fullmatch(r"+?\d+", op_str):
+                     errors.append(
+                         f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}. "
+                         "Expected non-negative decimal integer."
+                     )
+                 else:
+                     try:
+                         count = int(op_str, 10)
+                         if count < 0:
+                             errors.append(
+                                 f"Invalid RESW count {count} on line {line.line_num}. Count must be non-negative."
+                             )
+                         else:
+                             size = count * 3
+                     except ValueError:
+                         errors.append(
+                             f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}."
+                         )
+         # If size calculation succeeded:
+         if size is not None:
+             if record_locctr + size > MAX_LOCCTR:
+                 errors.append(
+                     f"Address overflow on line {line.line_num}: "
+                     f"Directive {line.base_mnemonic} of size {size} at 0x{record_locctr:05X} "
+                     f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                 )
+             else:
+                 if line.label:
+                     try:
+                         symtab.insert(line.label, record_locctr, line.line_num)
+                     except DuplicateSymbolError as e:
+                         errors.append(str(e))
+                 locctr += size
+     continue
+
+Verification
+Syntax check: python -m py_compile src/pass1.py passed with exit code 0.
+Existing Pass 1 suite: All 29 assertions in test/test_pass1.py continue to pass.
+Targeted directive checks:
+BYTE C'HELLO'
+→
+→ 5 bytes; BYTE X'F1F2'
+→
+→ 2 bytes.
+WORD 100, WORD -8388608, WORD 8388607
+→
+→ 3 bytes each.
+WORD 8388608 and WORD -8388609
+→
+→ reported as out of range; no label insertion or LOCCTR increment.
+RESB 10
+→
+→ 10 bytes; RESB 0
+→
+→ 0 bytes.
+RESW 5
+→
+→ 15 bytes; RESW 0
+→
+→ 0 bytes.
+Negative operands (RESB -5, RESW -10) and address overflow beyond MAX_LOCCTR correctly caught and reported.
+
+ChatGPT:
+Good progress. This is the right next step for Pass 1: BYTE, WORD, RESB, and RESW now calculate their memory sizes, validate their operands, and advance LOCCTR.
+The implementation approach also follows the rules we agreed on:
+
+Each directive gets an intermediate record at its starting address.
+Invalid operands don't advance LOCCTR or insert the label.
+Address overflow is checked before allocation.
+Labels are inserted at the directive's starting address.
+Zero is accepted for RESB and RESW.
+WORD uses the signed 24-bit range we selected.
+
+Before we move on, I want to check a few details rather than assume the implementation is perfect.
+Three things to verify
+
+BYTE character encoding: The code uses len(content) for C'...'. That works for ordinary ASCII characters, but we should check whether non-ASCII characters are rejected. Otherwise, a character such as é could be counted as one byte even if its eventual encoding requires more than one byte.
+
+Imports and constants: The new code uses re, WORD_MIN, and WORD_MAX. We need to confirm that re is imported and both constants are defined correctly.
+
+Integration: I want to make sure the new directive branch doesn't accidentally interfere with instruction handling or other directives.
+
+
+What I need from you
+Please paste the complete updated src/pass1.py, not just the new section.
+I'll review it and explain:
+
+How the new code works, step by step.
+Whether anything needs fixing.
+Whether this stage of Pass 1 is complete.
+
+Then we'll move to literal allocation (LTORG and END). One step at a time.
+
+You:
+📎 [Attached file: Pasted text(2).txt — TXT, 15 KB]
+
+ChatGPT:
+I reviewed the complete pass1.py you uploaded. The new directive-handling section is integrated in the right place, and the main allocation logic is sound.
+Let's walk through what it does and then address a few issues before we call this stage complete.
+1. How the new code works
+The four directives all determine how much memory the assembler must allocate.
+
+
+
+Directive
+Example
+LOCCTR increase
+
+
+
+BYTE
+BYTE C'HELLO'
+5
+
+
+BYTE
+BYTE X'F1F2'
+2
+
+
+WORD
+WORD 100
+3
+
+
+RESB
+RESB 10
+10
+
+
+RESW
+RESW 5
+15
+
+
+The new section follows a consistent sequence:
+
+Save the current LOCCTR as record_locctr.
+Create an intermediate record using that starting address.
+Validate the operand and calculate the allocation size.
+Check whether the allocation exceeds the address-space limit.
+Insert the label into SYMTAB at the starting address.
+Advance LOCCTR by the calculated size.
+
+For example, consider:
+FIRST   BYTE C'ABC'
+        RESW 2
+VALUE   WORD 100
+
+Assuming LOCCTR starts at zero:
+
+
+
+Statement
+Address
+Size
+LOCCTR afterward
+
+
+
+BYTE C'ABC'
+00000
+3
+00003
+
+
+RESW 2
+00003
+6
+00009
+
+
+WORD 100
+00009
+3
+0000C
+
+
+The labels FIRST and VALUE are stored at 00000 and 00009, respectively.
+Important distinction: RESB and RESW reserve memory but do not initialize it. Pass 1 only advances LOCCTR; Pass 2 will need to avoid generating object bytes for those reserved regions.
+
+ChatGPT:
+I reviewed the complete pass1.py you uploaded. The new directive-handling section is integrated in the right place, and the main allocation logic is sound.
+Let's walk through what it does and then address a few issues before we call this stage complete.
+1. How the new code works
+The four directives all determine how much memory the assembler must allocate.
+
+
+
+Directive
+Example
+LOCCTR increase
+
+
+
+BYTE
+BYTE C'HELLO'
+5
+
+
+BYTE
+BYTE X'F1F2'
+2
+
+
+WORD
+WORD 100
+3
+
+
+RESB
+RESB 10
+10
+
+
+RESW
+RESW 5
+15
+
+
+The new section follows a consistent sequence:
+
+Save the current LOCCTR as record_locctr.
+Create an intermediate record using that starting address.
+Validate the operand and calculate the allocation size.
+Check whether the allocation exceeds the address-space limit.
+Insert the label into SYMTAB at the starting address.
+Advance LOCCTR by the calculated size.
+
+For example, consider:
+FIRST   BYTE C'ABC'
+        RESW 2
+VALUE   WORD 100
+
+Assuming LOCCTR starts at zero:
+
+
+
+Statement
+Address
+Size
+LOCCTR afterward
+
+
+
+BYTE C'ABC'
+00000
+3
+00003
+
+
+RESW 2
+00003
+6
+00009
+
+
+WORD 100
+00009
+3
+0000C
+
+
+The labels FIRST and VALUE are stored at 00000 and 00009, respectively.
+Important distinction: RESB and RESW reserve memory but do not initialize it. Pass 1 only advances LOCCTR; Pass 2 will need to avoid generating object bytes for those reserved regions.
+2. What looks correct
+I checked the actual implementation, not just the summary.
+
+re is imported correctly.
+WORD_MIN and WORD_MAX are defined correctly.
+WORD accepts signed decimal integers and rejects values outside the selected range.
+RESB and RESW accept non-negative decimal counts.
+RESW correctly multiplies the count by three.
+The overflow check happens before SYMTAB insertion and LOCCTR advancement.
+Duplicate labels are caught without preventing the memory allocation itself.
+
+These behaviors are visible in the directive-handling section. 
+3. Two things I want to address
+Issue A — BYTE character encoding
+The implementation uses:
+size = len(content)
+
+This is correct for ordinary ASCII characters. However, Python strings can contain non-ASCII characters too. For example, é has a length of one in Python, but it is not a single ASCII byte.
+We should explicitly decide how to handle such characters. For this project, I recommend rejecting non-ASCII characters in BYTE C'...' rather than silently calculating an incorrect size.
+Issue B — Invalid START statements
+There is a separate issue in the existing START handler: it can insert the program label into SYMTAB even when the START operand is invalid or the parser has already marked the line invalid. 
+This isn't caused by the new directives, but it is worth fixing before we finish Pass 1.
+4. Current progress
+
+  
+    **Pass 1 progress**
+    Core allocation implemented
+  
+  
+    START and initial LOCCTR handling
+    Instruction sizes, including Formats 1–4
+    Label insertion and duplicate detection
+    BYTE, WORD, RESB, RESW allocation
+    Address overflow checks
+    Intermediate records for handled statements
+    Literal allocation — still pending
+    BASE/NOBASE handling — still pending
+    Final END processing and execution address — still pending
+  
+5. What to do next
+Before adding more functionality, give Antigravity this small inspection-and-fix task:
+Review src/pass1.py and make only these two targeted fixes:
+
+For BYTE C'...', ensure non-ASCII characters are rejected with a clear Pass 1 error instead of calculating their size using len(content). Preserve the existing parser and other BYTE validation behavior.
+In the START handler, ensure an invalid START line does not insert its label into SYMTAB or establish an invalid starting address. Preserve the existing valid START behavior.
+
+Do not modify unrelated code or files. Do not implement literal allocation, BASE/NOBASE, or other directives.
+Afterward, report exactly what changed and verify both valid and invalid START cases, plus ASCII and non-ASCII BYTE cases.
+Once we inspect those changes, we'll move to literal allocation. That's the next major part of Pass 1.
+
+ChatGPT:
+2. What looks correct
+I checked the actual implementation, not just the summary.
+
+re is imported correctly.
+WORD_MIN and WORD_MAX are defined correctly.
+WORD accepts signed decimal integers and rejects values outside the selected range.
+RESB and RESW accept non-negative decimal counts.
+RESW correctly multiplies the count by three.
+The overflow check happens before SYMTAB insertion and LOCCTR advancement.
+Duplicate labels are caught without preventing the memory allocation itself.
+
+These behaviors are visible in the directive-handling section. 
+3. Two things I want to address
+Issue A — BYTE character encoding
+The implementation uses:
+size = len(content)
+
+This is correct for ordinary ASCII characters. However, Python strings can contain non-ASCII characters too. For example, é has a length of one in Python, but it is not a single ASCII byte.
+We should explicitly decide how to handle such characters. For this project, I recommend rejecting non-ASCII characters in BYTE C'...' rather than silently calculating an incorrect size.
+Issue B — Invalid START statements
+There is a separate issue in the existing START handler: it can insert the program label into SYMTAB even when the START operand is invalid or the parser has already marked the line invalid. 
+This isn't caused by the new directives, but it is worth fixing before we finish Pass 1.
+4. Current progress
+
+  
+    **Pass 1 progress**
+    Core allocation implemented
+  
+  
+    START and initial LOCCTR handling
+    Instruction sizes, including Formats 1–4
+    Label insertion and duplicate detection
+    BYTE, WORD, RESB, RESW allocation
+    Address overflow checks
+    Intermediate records for handled statements
+    Literal allocation — still pending
+    BASE/NOBASE handling — still pending
+    Final END processing and execution address — still pending
+  
+5. What to do next
+Before adding more functionality, give Antigravity this small inspection-and-fix task:
+Review src/pass1.py and make only these two targeted fixes:
+
+For BYTE C'...', ensure non-ASCII characters are rejected with a clear Pass 1 error instead of calculating their size using len(content). Preserve the existing parser and other BYTE validation behavior.
+In the START handler, ensure an invalid START line does not insert its label into SYMTAB or establish an invalid starting address. Preserve the existing valid START behavior.
+
+Do not modify unrelated code or files. Do not implement literal allocation, BASE/NOBASE, or other directives.
+Afterward, report exactly what changed and verify both valid and invalid START cases, plus ASCII and non-ASCII BYTE cases.
+Once we inspect those changes, we'll move to literal allocation. That's the next major part of Pass 1.
+
+You:
+The two targeted fixes have been implemented in src/pass1.py.
+
+What Changed
+1. ASCII Validation for BYTE C'...' (src/pass1.py#L205-L213)
+
+For BYTE character constants (prefix == "C"), content.isascii() is validated.
+
+If non-ASCII characters are encountered, a clear error is recorded:   
+python
+if not content.isascii():
+    errors.append(
+f"Invalid BYTE character constant '{line.operand}' on line {line.line_num}: "
+"contains non-ASCII character(s)."
+)
+else:
+    size = len(content)
+
+Because size remains None, no memory size is computed, no label is inserted into SYMTAB, and LOCCTR is not advanced.
+
+
+2. Guard Invalid START Directives (src/pass1.py#L133-L170)
+
+Introduced start_valid initialized from line.is_valid.
+
+If parsing the operand fails (ValueError), or the address exceeds MAX_ADDR / is negative, start_valid is set to False.
+
+Label insertion into SYMTAB, program name assignment, and starting address establishment occur only if start_valid is True:   
+python
+if start_valid:
+    start_address = start_addr_val
+    locctr = start_address
+    program_name = line.label
+if line.label:
+try:
+            symtab.insert(line.label, locctr, line.line_num)
+except DuplicateSymbolError as e:
+            errors.append(str(e))
+else:
+# Invalid START: do not establish invalid start address, do not insert label into SYMTAB
+    start_address = 0
+    locctr = 0
+
+
+
+Verification Results
+All tests and validation scenarios passed:
+
+Valid START:      
+PROG1 START 1000 \rightarrow start_address = 0x1000, program_name = "PROG1", SYMTAB["PROG1"] = 0x1000. [PASS]
+
+
+Invalid START (Non-hex address):      
+PROG2 START XYZ \rightarrow Error reported; start_address = 0; "PROG2" not inserted into SYMTAB. [PASS]
+
+
+Invalid START (Address overflow):      
+PROG3 START 1000000 \rightarrow Error reported; start_address = 0; "PROG3" not inserted into SYMTAB. [PASS]
+
+
+Invalid START (Invalid label syntax):      
+1PROG START 1000 \rightarrow Parser error reported; start_address = 0; "1PROG" not inserted into SYMTAB. [PASS]
+
+
+Valid ASCII BYTE:      
+S1 BYTE C'HELLO WORLD' \rightarrow Allocated 11 bytes, symbol "S1" inserted into SYMTAB at 0x1000. [PASS]
+
+
+Non-ASCII BYTE:      
+S3 BYTE C'café' \rightarrow Rejected with clear non-ASCII error; symbol "S3" not inserted into SYMTAB; LOCCTR unadvanced. [PASS]
+
+
+Regression Suite:      
+All 29 assertions in test/test_pass1.py continue to pass cleanly.
+
+ChatGPT:
+Excellent. Both fixes address the issues we identified, and the reported results cover the important valid and invalid cases.
+1. Review of the fixes
+BYTE ASCII validation
+Using content.isascii() is appropriate here.
+
+ASCII characters are counted as one byte each.
+Non-ASCII characters are rejected.
+Since size remains None, the allocation block is skipped.
+No label is inserted and LOCCTR remains unchanged.
+
+START validation
+The start_valid approach is also correct, provided all three operations are guarded by it:
+
+Assigning start_address.
+Assigning program_name.
+Inserting the program label into SYMTAB.
+
+That prevents an invalid START statement from establishing an invalid program state.
+Both targeted fixes accepted
+2. Next stage: Literal allocation
+Now we're moving to an important part of SIC/XE Pass 1: LITTAB allocation.
+Remember, we already created littab.py. It stores literals and tracks whether each one has been assigned an address.
+For example:
+        LDA =C'EOF'
+        LDCH =X'05'
+        LTORG
+        LDA =C'EOF'
+        END
+
+Here's the idea:
+
+When Pass 1 encounters =C'EOF', it adds the literal to LITTAB if it isn't already there.
+It doesn't immediately allocate memory for it.
+When Pass 1 encounters LTORG, it allocates all pending literals.
+When it encounters END, it allocates any remaining pending literals.
+Repeated literals must reuse the original entry rather than consume additional memory.
+
+
+  **Example allocation**  Assume LOCCTR is 00100 when LTORG is reached.
+
+
+
+Literal
+Length
+Assigned address
+
+
+
+=C'EOF'
+3 bytes
+00100
+
+
+=X'05'
+1 byte
+00103
+
+
+  
+  
+    **LOCCTR after allocation**
+    
+  
+3. Before implementation: inspect the existing code
+I don't want Antigravity to start writing code before we understand how the existing parser and LITTAB work together.
+Give it this inspection task:
+We are continuing the SIC/XE assembler Pass 1 implementation.
+Before implementing literal allocation, inspect the existing code ONLY.
+Inspect:
+
+src/pass1.py
+src/parser.py
+src/littab.py
+src/directives.py
+
+Report:
+
+How the parser identifies literal operands such as =C'EOF' and =X'05'.
+How ParsedLine stores information about literals.
+How LiteralTable.add() works and whether it prevents duplicate literals.
+How get_pending() works and how assign_address() assigns addresses.
+How LTORG and END are currently recognized and handled in pass1.py.
+Whether literal lengths are already calculated correctly.
+What changes will be needed in pass1.py to:
+Add encountered literals to LITTAB.
+Allocate pending literals at LTORG.
+Allocate remaining pending literals at END.
+Record literal addresses in the intermediate representation if necessary.
+Check address overflow during literal allocation.
+
+
+
+Do not modify any files.
+Do not create tests.
+Do not implement anything yet.
+Return a detailed inspection report with references to the relevant functions and code sections.
+Once you share that report, we'll design the allocation logic together before implementing it. We are keeping the changes focused on pass1.py.
+
+You:
+SIC/XE Pass 1 Literal Allocation Inspection Report
+An inspection of src/pass1.py, src/parser.py, src/littab.py, and src/directives.py was performed. Below are the detailed findings for each item.
+
+1. How the Parser Identifies Literal Operands
+In src/parser.py#L145-L197 within _analyze_addressing(operand, inst_size):
+
+Detection: The operand string is stripped of whitespace, and literal detection checks if it begins with '=':   
+python
+is_literal = trimmed.startswith("=")
+
+Format 2 Restriction: If an instruction is Format 2 (inst_size == 2), literal operands are rejected with an error:   
+python
+if trimmed.startswith("="):
+    errors.append(f"Format 2 instruction does not support literal operands: '{operand}'")
+
+Addressing Mode: For Format 3/4 instructions, if is_literal is True, addressing_mode is set to "SIMPLE".
+
+Quote Validation: Lines 193–195 check that single quotes are balanced (operand.count("'") % 2 == 0). Unclosed quotes produce:   
+python
+errors.append(f"Malformed operand: unclosed quote in '{operand}'")
+
+
+
+2. How ParsedLine Stores Information About Literals
+In src/parser.py#L34-L85 and src/parser.py#L538-L555:
+
+ParsedLine.operand: Retains the complete literal string as parsed from the source line (e.g. "=C'EOF'" or "=X'05'").
+ParsedLine.is_literal: A boolean flag set to True whenever the operand begins with '='.
+ParsedLine.addressing_mode: Holds "SIMPLE" for literal operands.
+ParsedLine.has_index: Holds False (or True if invalid indexed addressing ,X was attempted).
+
+
+3. How LiteralTable.add() Works and Duplicate Prevention
+In src/littab.py#L156-L179:
+python
+def add(self, name: str) -> LiteralEntry:
+if name in self._literals:
+return self._literals[name]
+    length = _compute_length(name)   # raises ValueError for bad literals
+    entry = LiteralEntry(name=name, length=length)
+    self._literals[name] = entry
+return entry
+
+Deduplication: LiteralTable uses a dictionary self._literals keyed by exact literal spelling (e.g. "=C'EOF'").      
+If name already exists in self._literals, the existing LiteralEntry is returned immediately. No duplicate entry is added.
+
+
+Validation: If new, _compute_length(name) parses the prefix and constant. If malformed (bad prefix, empty content, odd number of hex digits, non-hex characters), it raises ValueError.
+
+
+4. How get_pending() and assign_address() Work
+In src/littab.py#L180-L206 and src/littab.py#L223-L232:
+
+get_pending() -> List[LiteralEntry]:   
+python
+def get_pending(self) -> List[LiteralEntry]:
+return [entry for entry in self._literals.values() if entry.address is None]
+Iterates over all stored literals in insertion order and returns only those whose address attribute is currently None.
+
+assign_address(name: str, address: int) -> None:      
+
+Validates that name exists in self._literals, address is an int, and address >= 0.
+Sets self._literals[name].address = address.
+Once an address is assigned, entry.address is not None, so subsequent calls to get_pending() will no longer return this entry.
+
+
+
+
+5. How LTORG and END Are Currently Handled in pass1.py
+
+END Directive (src/pass1.py#L181-L186):   
+python
+if line.is_directive and line.base_mnemonic == "END":
+    ended = True
+    intermediate_records.append(
+        IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+)
+continue
+Sets ended = True, emits an intermediate record, and skips to the next line. It does not allocate pending literals.
+
+LTORG Directive:      
+
+Defined in src/directives.py#L69-L74 (has_operand = False).
+Currently not handled in src/pass1.py. Because line.is_directive is True, it falls through the loop unhandled without an intermediate record or literal pool processing.
+
+
+
+
+6. Whether Literal Lengths Are Calculated Correctly
+In src/littab.py#L71-L134 (_compute_length(name)):
+
+=C'...': Returns len(content) (1 byte per character).
+=X'...': Validates even length and hexadecimal characters, returning len(content) // 2 (1 byte per pair).
+Correctness: Byte calculations are correct. (Note: To match the Pass 1 BYTE character rule, =C'...' literals containing non-ASCII characters should also be checked and rejected).
+
+
+7. Necessary Changes in pass1.py for Literal Support
+
+Add Encountered Literals to LITTAB:      
+In instruction processing (src/pass1.py#L316), check if line.is_valid and line.is_literal:.
+Call littab.add(line.operand).
+Catch ValueError (for malformed literals) or non-ASCII character errors and append them to errors.
+
+
+Allocate Pending Literals at LTORG:      
+Add a handler: if line.is_directive and line.base_mnemonic == "LTORG":.
+Record the LTORG statement in intermediate_records at the current locctr.
+Retrieve pending literals: littab.get_pending().
+Iterate through pending literals, assign addresses, check overflow, record intermediate records, and increment locctr.
+
+
+Allocate Remaining Pending Literals at END:      
+In the END handler, record the END line in intermediate_records.
+Retrieve any remaining unallocated literals via littab.get_pending().
+Allocate memory for each, check overflow, assign addresses, and advance locctr.
+Program length calculation (locctr - start_address) will automatically encompass literals placed after END.
+
+
+Record Literal Addresses in Intermediate Records:      
+For each allocated literal, append an IntermediateRecord containing its assigned locctr and a representation of the literal line (standard SIC/XE convention uses * in the label field, e.g. *   =C'EOF').
+
+
+Address Overflow Checking:      
+Before allocating each pending literal:   
+python
+if locctr + entry.length > MAX_LOCCTR:
+    errors.append(...)
+break
+
+If overflow occurs, report the error and do not advance locctr.
+
+ChatGPT:
+Excellent inspection report. We now understand how the existing parser and LiteralTable fit together, so we can plan the implementation without changing the architecture.
+There is one important detail I want to emphasize: literal detection and literal allocation are two separate operations.
+
+Detection happens when an instruction references a literal.
+Allocation happens later, when LTORG or END is encountered.
+
+1. The allocation workflow
+Consider this program:
+TEST    START 1000
+        LDA =C'EOF'
+        LDCH =X'05'
+        LDA =C'EOF'
+        LTORG
+        LDA =X'01'
+        END
+
+Here's what Pass 1 should do:
+
+  **Step 1 — Encounter literals**  LOCCTR advances for instructions, but not yet for literals.
+
+=C'EOF' → add to LITTAB.
+=X'05' → add to LITTAB.
+=C'EOF' appears again → reuse existing entry.
+
+  
+  **Step 2 — Encounter LTORG**  Allocate pending literals in insertion order.
+
+
+
+Literal
+Length
+
+
+
+=C'EOF'
+3
+
+
+=X'05'
+1
+
+
+  Assign their addresses and advance LOCCTR by four bytes.
+  
+  **Step 3 — Encounter another literal**  =X'01' is added to LITTAB, but remains pending.
+  
+  **Step 4 — Encounter END**  Allocate the remaining literal =X'01', then calculate the final program length.
+
+2. One important correction to the proposed architecture
+Your inspection report suggests creating an IntermediateRecord for every allocated literal.
+That is a good approach, but there is a small complication: IntermediateRecord currently requires a ParsedLine.
+We shouldn't create fake ParsedLine objects just to represent literals.
+Instead, I recommend a small extension to the intermediate representation, but let's first inspect how Pass 2 will consume these records. We need to preserve the distinction between original source statements and generated literal entries.
+Also, literal addresses are already stored in LITTAB, so we don't need to duplicate them unnecessarily.
+3. A validation detail
+The report also identified that _compute_length() accepts non-ASCII characters in character literals.
+We should fix that as part of literal validation, using the same ASCII rule we established for BYTE C'...'.
+4. Our implementation order
+Let's divide this into three small increments:
+
+
+
+Stage
+Work
+
+
+
+1
+Add encountered literals to LITTAB
+
+
+2
+Allocate pending literals at LTORG
+
+
+3
+Allocate remaining literals at END
+
+
+We will verify each stage before moving to the next.
+5. First task: inspect Pass 2 requirements
+Before deciding how to represent generated literal records, ask Antigravity to inspect the current project for any existing Pass 2 code or intermediate-record consumers.
+Inspect the current SIC/XE assembler project without modifying any files.
+Focus on:
+
+src/pass1.py — IntermediateRecord and Pass1Result.
+src/main.py — how Pass 1 results are currently consumed.
+Any existing Pass 2 files, if present.
+Any code that reads or iterates over intermediate_records.
+
+Answer these questions:
+
+Does any existing code depend on IntermediateRecord.parsed_line always being an original source line?
+Is there already a representation for generated literal records?
+What information will Pass 2 need from allocated literals?
+What is the simplest way to represent generated literal records without creating fake ParsedLine objects?
+Would extending IntermediateRecord with an optional literal field or record type break any existing code?
+
+Do not modify files or create tests.
+Return findings with file names and relevant code locations.
+Share the report when it's ready. Then we'll choose the simplest representation and start implementing literal support.
+
+You:
+Inspection Report: Intermediate Records, Literals, and Pass 2 Requirements
+An inspection was conducted on src/pass1.py, src/main.py, src/littab.py, and test/test_pass1.py. Below are the answers to the five questions.
+
+1. Does any existing code depend on IntermediateRecord.parsed_line always being an original source line?
+
+No external code depends on this.      
+src/main.py: Currently an empty file (0 bytes); it does not consume or process intermediate_records.
+Pass 2 files: There are currently no Pass 2 files in the project.
+test/test_pass1.py (test/test_pass1.py#L61-L116): Tests solely inspect record.locctr and call record.get_hex_locctr(). None of the tests inspect or access record.parsed_line.
+
+
+Internal usage in src/pass1.py:      
+The only method that accesses parsed_line is IntermediateRecord.to_dict() (src/pass1.py#L55-L64):   
+python
+def to_dict(self) -> Dict[str, Any]:
+return {
+"line_num": self.line_num,
+"locctr": self.locctr,
+"hex_locctr": self.get_hex_locctr(),
+"label": self.parsed_line.label,
+"operation": self.parsed_line.operation,
+"operand": self.parsed_line.operand,
+}
+If parsed_line is None for literal records, to_dict() would need a small guard (e.g. falling back to the literal entry or defaulting to None).
+
+
+
+
+
+2. Is there already a representation for generated literal records?
+
+No.
+
+src/pass1.py#L42-L65 defines only IntermediateRecord, requiring:   
+python
+line_num: int
+locctr: int
+parsed_line: ParsedLine
+
+In src/littab.py#L31-L64, LiteralEntry exists to store a literal's name, length, and address, but there is no intermediate representation that links an allocated literal to the sequential intermediate stream.
+
+
+
+3. What information will Pass 2 need from allocated literals?
+Pass 2 requires literal information in two distinct contexts:
+
+Instruction Object Code Generation (e.g. LDA =C'EOF'):      
+Needs the target literal's assigned address (queried via littab.get(name).address or littab[name].address) to calculate displacement (PC-relative or Base-relative) or Format 4 target address.
+
+
+Literal Pool Object Code Generation (at LTORG and END):      
+Assigned memory address (locctr): Starting address for the Text (T) record.
+Byte length (length): Number of bytes to write into the object file.
+Raw byte / hex value: The actual object code representation (e.g. ASCII hex 454F46 for =C'EOF', or hex nibbles 05 for =X'05').
+Sequential ordering: Must appear in the intermediate record sequence at the exact positions where LTORG or END allocates them.
+
+
+
+
+4. What is the simplest way to represent generated literal records without creating fake ParsedLine objects?
+The cleanest approach is to extend IntermediateRecord with an optional literal_entry reference:
+python
+@dataclass
+class IntermediateRecord:
+    line_num: int
+    locctr: int
+    parsed_line: Optional[ParsedLine] = None
+    literal_entry: Optional[LiteralEntry] = None
+@property
+def is_literal(self) -> bool:
+return self.literal_entry is not None
+Benefits:
+
+Zero artificial objects: No synthetic ParsedLine instances with fabricated fields need to be created.
+
+Direct access for Pass 2: Pass 2 can check if record.is_literal: and immediately access record.literal_entry.name, record.literal_entry.length, and record.literal_entry.address.
+
+Clean to_dict() handling:   
+python
+def to_dict(self) -> Dict[str, Any]:
+if self.is_literal:
+return {
+"line_num": self.line_num,
+"locctr": self.locctr,
+"hex_locctr": self.get_hex_locctr(),
+"label": "*",
+"operation": self.literal_entry.name,
+"operand": None,
+}
+return {
+"line_num": self.line_num,
+"locctr": self.locctr,
+"hex_locctr": self.get_hex_locctr(),
+"label": self.parsed_line.label if self.parsed_line else None,
+"operation": self.parsed_line.operation if self.parsed_line else None,
+"operand": self.parsed_line.operand if self.parsed_line else None,
+}
+
+
+
+5. Would extending IntermediateRecord with an optional literal field or record type break any existing code?
+
+No.
+Because Python dataclass fields with default values (parsed_line: Optional[ParsedLine] = None, literal_entry: Optional[LiteralEntry] = None) are backward-compatible:      
+All existing calls IntermediateRecord(line_num=..., locctr=..., parsed_line=...) in src/pass1.py continue working unchanged without modifying their arguments.
+Existing attributes (.line_num, .locctr, .parsed_line, .get_hex_locctr()) remain identical.
+All existing tests in test/test_pass1.py will continue to pass without modifications.
+
+ChatGPT:
+Great. This inspection confirms that we can introduce literal records without disrupting the existing intermediate records.
+I agree with Antigravity's recommendation: extend IntermediateRecord with an optional literal_entry field. It's simple, clean, and gives Pass 2 direct access to literal information.
+1. The design we'll use
+Currently, an intermediate record represents a source statement:
+IntermediateRecord(
+    line_num=10,
+    locctr=0x1000,
+    parsed_line=line
+)
+
+We'll extend it to support two kinds of records:
+
+  **Ordinary source record**  Source statement
+
+parsed_line contains the original parsed source line.
+literal_entry is None.
+
+  
+  **Generated literal record**  Literal record
+
+parsed_line is None.
+literal_entry contains the allocated literal.
+
+For example, a literal record could represent:
+
+
+
+Field
+Value
+
+
+
+LOCCTR
+00100
+
+
+Label
+*
+
+
+Operation
+=C'EOF'
+
+
+Length
+3 bytes
+
+
+Literal address
+00100
+
+
+The * is a display convention for a generated literal record, not an actual source label.
+2. One additional detail
+I recommend adding an is_literal property.
+That way, Pass 2 can distinguish the two record types easily:
+if record.is_literal:
+    # Process literal data
+else:
+    # Process original source statement
+
+Also, to_dict() must handle both record types safely.
+One important point: keep line_num meaningful. For generated literal records, we can use the line number of the LTORG or END statement that caused allocation. That preserves useful source context.
+3. Implementation order
+We'll make three separate changes:
+
+Extend IntermediateRecord and update to_dict().
+Register encountered literals in LITTAB.
+Allocate pending literals at LTORG and END.
+
+We'll also reject non-ASCII character literals, consistently with our BYTE validation rule.
+4. First implementation task
+Let's only implement the intermediate-record structure first. No allocation logic yet.
+Implement the first small step of SIC/XE Pass 1 literal support.
+Modify ONLY src/pass1.py.
+
+Update the IntermediateRecord dataclass:
+
+Make parsed_line optional, defaulting to None.
+Add literal_entry: Optional[LiteralEntry] = None.
+Import LiteralEntry from src.littab, preserving the existing import fallback.
+Add an is_literal property that returns True when literal_entry is not None.
+
+
+Update to_dict():
+
+For ordinary source records, preserve the existing dictionary behavior.
+For literal records, return:
+line_num
+locctr
+hex_locctr
+label: "*"
+operation: literal_entry.name
+operand: None
+
+
+Avoid accessing parsed_line when it is None.
+
+
+Preserve compatibility with all existing IntermediateRecord construction calls.
+
+
+Do NOT:
+
+Add literal registration.
+Allocate literals.
+Change LTORG or END handling.
+Modify parser.py, littab.py, or any other file.
+Create a large test suite.
+Commit or push.
+
+After implementation, report the exact changes and run the existing Pass 1 checks.
+Once you share the result, we'll inspect it before moving to literal registration. This keeps each change understandable and easy to debug.
+
+You:
+The first step of SIC/XE Pass 1 literal support has been implemented in src/pass1.py.
+
+Exact Changes Made to src/pass1.py
+1. Import LiteralEntry with Fallback (src/pass1.py#L25-L35)
+Imported LiteralEntry alongside LiteralTable preserving both package-level and direct module imports:
+python
+try:
+from src.parser import ParsedLine
+from src.optable import OPTAB
+from src.symtab import SymbolTable, DuplicateSymbolError
+from src.littab import LiteralTable, LiteralEntry
+except ImportError:
+from parser import ParsedLine
+from optable import OPTAB
+from symtab import SymbolTable, DuplicateSymbolError
+from littab import LiteralTable, LiteralEntry
+2. Update IntermediateRecord (src/pass1.py#L42-L80)
+
+Made parsed_line optional, defaulting to None.
+
+Added literal_entry: Optional[LiteralEntry] = None.
+
+Added the is_literal property:   
+python
+@property
+def is_literal(self) -> bool:
+"""Returns True if this record represents a generated literal constant."""
+return self.literal_entry is not None
+
+Updated to_dict():      
+python
+def to_dict(self) -> Dict[str, Any]:
+if self.is_literal:
+return {
+"line_num": self.line_num,
+"locctr": self.locctr,
+"hex_locctr": self.get_hex_locctr(),
+"label": "*",
+"operation": self.literal_entry.name,
+"operand": None,
+}
+return {
+"line_num": self.line_num,
+"locctr": self.locctr,
+"hex_locctr": self.get_hex_locctr(),
+"label": self.parsed_line.label if self.parsed_line else None,
+"operation": self.parsed_line.operation if self.parsed_line else None,
+"operand": self.parsed_line.operand if self.parsed_line else None,
+}
+
+If self.is_literal is True, returns label: "*", operation: self.literal_entry.name, operand: None.
+For standard records, safely reads self.parsed_line.label, operation, and operand without raising an AttributeError if parsed_line is None:
+
+
+
+
+Verification Results
+
+Python Syntax Check: python -m py_compile src/pass1.py passed with exit code 0.
+Existing Pass 1 Test Suite: All 29 assertions in test/test_pass1.py passed with 0 failures, confirming full backward compatibility with all existing IntermediateRecord construction calls.
+New Property Checks:      
+Standard source records: rec.is_literal is False; to_dict() correctly extracts label, operation, operand.
+Literal records: rec.is_literal is True; to_dict() produces label: "*", operation: "=C'EOF'", and operand: None.
+
+ChatGPT:
+Excellent. This first step is implemented correctly, and the reported checks confirm backward compatibility.
+1. What we achieved
+Our IntermediateRecord can now represent two different things:
+
+Source records: Original assembly statements, represented by parsed_line.
+Literal records: Generated constants, represented by literal_entry.
+
+The is_literal property makes the distinction straightforward, while to_dict() handles both without accessing a missing ParsedLine.
+This is a good design decision because Pass 2 will eventually need to distinguish instructions from literal data.
+2. One small observation
+The fallback in to_dict() is useful defensive programming:
+self.parsed_line.label if self.parsed_line else None
+
+It prevents an AttributeError if a record has neither a literal entry nor a parsed line.
+No changes needed here.
+Step 1 complete
+3. Next: register encountered literals
+Now we move to the actual LITTAB registration.
+Consider:
+TEST    START 1000
+        LDA =C'EOF'
+        LDCH =X'05'
+        LDA =C'EOF'
+        END
+
+When Pass 1 encounters these instructions:
+
+
+
+Instruction
+LITTAB action
+
+
+
+LDA =C'EOF'
+Add literal
+
+
+LDCH =X'05'
+Add literal
+
+
+LDA =C'EOF'
+Reuse existing entry
+
+
+At this stage, we only register literals. We do not allocate addresses yet.
+The existing LiteralTable.add() already handles duplicates, so we should reuse it rather than implement another duplicate-checking mechanism.
+4. Antigravity task
+Implement the second step of SIC/XE Pass 1 literal support.
+Modify ONLY src/pass1.py.
+In the existing instruction-processing section:
+
+When an instruction is valid and line.is_literal is True, register its operand using:
+littab.add(line.operand)
+
+Handle ValueError exceptions from LiteralTable.add() and append a clear error containing the literal and source line number.
+
+Ensure malformed or invalid instructions do not register literals.
+
+Preserve existing instruction size calculation, SYMTAB insertion, LOCCTR advancement, and intermediate-record behavior.
+
+Do not allocate literal addresses yet. LTORG and END allocation will be implemented separately.
+
+Do not modify littab.py, parser.py, or any other file.
+
+Do not create a large test suite, commit, or push.
+
+
+After implementation:
+
+Run the existing Pass 1 checks.
+Verify that repeated identical literals create only one LITTAB entry.
+Verify that two different literals create two entries.
+Verify that invalid instructions do not register literals.
+Verify that LOCCTR still advances by the instruction size, not the literal size.
+
+Once you share the implementation report, we'll review it and move on to LTORG allocation.
+
+You:
+🖼️ [Uploaded image: image(1).png — PNG, 346 KB]
+
+ChatGPT:
+I can see the screenshot. A few things stand out:
+
+test_pass1.py is staged — it appears under Staged Changes.
+pass1.py is not staged — it appears under Changes, so its modifications are separate.
+There is an untracked item — a folder or file beginning with https---github.com....
+The commit message editor is open but empty. No commit has been made yet.
+
+The Antigravity report on the right also says the existing 29 assertions passed and the new IntermediateRecord property checks succeeded.
+What would you like me to check: the code changes, the Git staging situation, or whether this step is ready to commit?
+
+You:
+Please enter the commit message for your changes. Lines starting
+with '#' will be ignored, and an empty message aborts the commit.
+
+On branch main
+Your branch is ahead of 'origin/main' by 4 commits.
+(use "git push" to publish your local commits)
+
+Changes to be committed:
+new file:   test/test_pass1.py
+
+Untracked files:
+https---github.com-dodozei-241006327-SICXE/
+
+ChatGPT:
+This confirms that only test/test_pass1.py is staged for the commit.
+Here's what Git is telling you:
+
+
+
+Item
+Status
+Meaning
+
+
+
+test/test_pass1.py
+Staged
+Will be included in the commit
+
+
+https---github.com-dodozei-241006327-SICXE/
+Untracked
+Git won't include it unless you stage it
+
+
+pass1.py
+Not listed
+Its changes are not included in this commit
+
+
+Important: Since our recent IntermediateRecord implementation was in pass1.py, you probably don't want to commit only the test file.
+I'd recommend:
+
+Exit the commit editor without committing (an empty message aborts the commit).
+Return to Source Control.
+Stage pass1.py as well, if those are the intended changes.
+Leave the strange untracked folder unstaged until we identify what it is.
+
+Also, your branch is already 4 commits ahead of GitHub. That means you have four local commits waiting to be pushed; it doesn't mean you need to push now.
+
+You:
+my ai limit is gone on antigravity
+
+ChatGPT:
+Ah, so you've run out of AI usage in Antigravity, and you can't continue asking its built-in AI to modify the assembler.
+That's okay—we don't have to stop the project. We can continue working through the code here. I'll help you understand each change, prepare small instructions for when Antigravity becomes available again, and review the code or screenshots you share.
+
+ChatGPT:
+Ah, so you've run out of AI usage in Antigravity, and you can't continue asking its built-in AI to modify the assembler.
+That's okay—we don't have to stop the project. We can continue working through the code here. I'll help you understand each change, prepare small instructions for when Antigravity becomes available again, and review the code or screenshots you share.
+According to Antigravity's official documentation:
+
+Free users have a baseline quota that refreshes weekly.
+Google AI Pro users get a higher quota with five-hour refreshes, subject to a weekly limit.
+Google AI Ultra users get the highest quota.
+Tab completions remain unlimited.
+
+What I suggest:
+
+Open Antigravity Settings → Models & Usage to see your reset date.
+Don't purchase extra credits just to finish this university project.
+We can continue the SIC/XE assembler here without relying on Antigravity's AI.
+
+Our next task was registering literals in Pass 1. Send me your current src/pass1.py, and we'll continue from exactly where we stopped, one small change at a time.
+
+ChatGPT:
+According to Antigravity's official documentation:
+
+Free users have a baseline quota that refreshes weekly.
+Google AI Pro users get a higher quota with five-hour refreshes, subject to a weekly limit.
+Google AI Ultra users get the highest quota.
+Tab completions remain unlimited.
+
+What I suggest:
+
+Open Antigravity Settings → Models & Usage to see your reset date.
+Don't purchase extra credits just to finish this university project.
+We can continue the SIC/XE assembler here without relying on Antigravity's AI.
+
+Our next task was registering literals in Pass 1. Send me your current src/pass1.py, and we'll continue from exactly where we stopped, one small change at a time.
+
+You:
+📎 [Attached file: Pasted text(3).txt — TXT, 16 KB]
+
+ChatGPT:
+Perfect. I've reviewed your current pass1.py. We're exactly where we stopped: the IntermediateRecord literal support is implemented, but instructions do not yet register their literals in LITTAB.
+We'll make that one change now, without touching any other file.
+Step 1 — Register literals when processing instructions
+Find this section near line 350:
+else:
+    # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+    if line.label:
+        try:
+            symtab.insert(line.label, record_locctr, line.line_num)
+        except DuplicateSymbolError as e:
+            errors.append(str(e))
+
+    locctr += inst_size
+
+Replace it with:
+else:
+    # 3. Allocation succeeded: register literal if present
+    try:
+        if line.is_literal:
+            littab.add(line.operand)
+    except ValueError as e:
+        errors.append(
+            f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+        )
+    else:
+        # 4. Insert label exactly once and advance LOCCTR
+        if line.label:
+            try:
+                symtab.insert(line.label, record_locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        locctr += inst_size
+
+Step 2 — Understand what changed
+Suppose the source contains:
+FIRST   LDA =C'EOF'
+SECOND  STA =C'EOF'
+THIRD   LDX =X'05'
+
+Pass 1 should now:
+
+Register =C'EOF' the first time it encounters it.
+Recognize the second occurrence as the same literal, without creating a duplicate.
+Register =X'05' as another literal.
+Advance LOCCTR only by the instruction sizes.
+
+
+  **Expected LITTAB after these instructions**
+
+
+Literal
+Length
+Address
+
+
+
+=C'EOF'
+3
+Not assigned
+
+
+=X'05'
+1
+Not assigned
+
+
+  2 unique literals
+  Addresses remain unassigned because literal allocation at LTORG and END is our next step.
+
+One important detail: if a literal is invalid, the instruction's LOCCTR and label are not allocated by this code. That's intentional.
+Step 3 — Verify
+After making the change, run your existing Pass 1 checks and verify:
+
+Two identical literals produce one LITTAB entry.
+Two different literals produce two entries.
+An invalid instruction does not register a literal.
+LOCCTR advances by instruction size only.
+
+Don't commit yet. We still have the literal allocation step to implement after this.
+Send me the result or your updated pass1.py, and I'll review it before we proceed.
+
+If you want, I can:
+
+Implement literal registration in Pass 1 instructions
+Explain benefits and usage of is_literal property in Pass 1
+Outline next steps after registering literals in Pass 1

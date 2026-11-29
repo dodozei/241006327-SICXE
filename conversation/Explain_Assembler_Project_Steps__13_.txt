@@ -1,0 +1,1209 @@
+Explain Assembler Project Steps (13)
+====================================
+
+ChatGPT:
+Let's start with the expression evaluator only. We won't modify pass1.py, pass2.py, or any other existing assembler file yet.
+1. Proposed design
+Create a small module:
+src/expression.py
+Its job will be to read an expression, evaluate its numeric value, and determine whether that value is absolute or relative.
+For example:
+
+
+
+Expression
+Value
+Type
+
+
+
+100
+100
+Absolute
+
+
+TARGET
+Target address
+Relative
+
+
+BUFEND-BUFFER
+Difference between addresses
+Absolute
+
+
+TARGET+5
+Target address + 5
+Relative
+
+
+BUFEND+BUFFER
+Invalid
+—
+
+
+100-BUFFER
+Invalid
+—
+
+
+2. How it should work
+The evaluator needs three kinds of terms:
+
+Constants: Numeric values such as 100.
+Symbols: Names looked up in SYMTAB.
+Current location (*): The current LOCCTR value.
+
+It should recognize these operators:
+
++ addition
+- subtraction
+* multiplication
+/ division
+Parentheses for grouping
+
+The important part: relocation classification
+Instead of returning just a number, the evaluator should return two pieces of information:
+
+The calculated numeric value.
+A relocation balance indicating whether the expression is absolute or relative.
+
+For example:
+
+Absolute symbol contribution: 0
+Relative symbol contribution: +1
+Subtracting a relative symbol: -1
+
+A final balance of 0 means absolute; +1 means relative. Other balances are invalid.
+Multiplication and division must operate on absolute expressions, following the textbook's expression rules.
+3. Before implementation: one design decision
+I suggest using a small expression parser with recursive evaluation, rather than trying to evaluate expressions with Python's eval().
+It will let us control operator precedence, parentheses, invalid syntax, and relocation rules ourselves.
+Can you explain in your own words why we need to track the relocation balance in addition to the numeric value?
+Once you've got that, we'll implement just the evaluator, inspect it, and test it independently before connecting it to the assembler.
+
+You:
+what files can u see rn
+
+ChatGPT:
+I can currently see 17 files in your ChatGPT Library, but no files are attached directly to this conversation right now.
+Relevant to your SIC/XE assembler
+Available
+
+2- Assembler 2027.pdf
+1- Introduction 2027.pdf
+SICXE_Student_Project_Guide_Final(3).pdf
+SICXE_Student_Project_Guide_Final(2).pdf
+SICXE_Student_Project_Guide_Final(1).pdf
+SICXE_Student_Project_Guide_Final.pdf
+
+Other files
+
+Git_and_GitHub_Software_Project_Guide.pdf
+Pasted markdown.md
+Pasted markdown(1).md
+Pasted text.txt
+Pasted text(1).txt
+Pasted text(2).txt
+Pasted text(3).txt
+image.png
+image(1).png
+image(2).png
+realt.dsn
+realt.pdsprj
+
+Important distinction: I can access the uploaded PDFs and text files through your Library, but I cannot currently see your local project folder or inspect the latest versions of src/pass1.py, src/pass2.py, etc. unless you upload them or provide their contents.
+I still have the project progress and previous inspection reports from our earlier conversations, though.
+
+You:
+go ahead
+
+ChatGPT:
+Let's continue with the expression evaluator design we discussed.
+Before changing any code, I want to make sure the key idea is clear:
+Why do we track relocation balance in addition to the numeric value?
+Because two expressions can produce the same numeric value but behave differently when the program is loaded at a different memory address.
+For example:
+
+TARGET is a relative address. Its value must change when the program is relocated.
+TARGET - BUFFER is absolute because both addresses shift by the same amount, so their difference stays unchanged.
+
+The relocation balance tells us which category an expression belongs to:
+
+0 → Absolute expression.
++1 → Relative expression.
+Anything else → Invalid expression.
+
+Once that distinction is clear, we can implement the evaluator as one small, isolated module: src/expression.py. Then we'll integrate it into WORD handling and modification-record generation, one step at a time.
+
+You:
+ok prompt
+
+ChatGPT:
+Here's the first Antigravity prompt. It asks it to implement only the expression evaluator, without modifying the existing assembler files yet.
+Implement a standalone SIC/XE expression evaluator in a new file: src/expression.py.
+Important:
+
+Do not modify any existing files.
+Do not integrate the evaluator into Pass 1 or Pass 2 yet.
+Do not add tests or modify existing tests.
+Do not use Python's eval() or exec().
+
+1. Supported expression syntax
+Support:
+
+Decimal integer constants, including negative values.
+User-defined symbols.
+The special term *, representing the current LOCCTR.
+Addition: +
+Subtraction: -
+Multiplication: *
+Division: /
+Parentheses for grouping.
+
+Follow normal operator precedence:
+
+Parentheses
+Multiplication and division
+Addition and subtraction
+
+2. Relocation classification
+Every evaluated expression must return:
+
+Its numeric value.
+Its relocation classification: ABSOLUTE or RELATIVE.
+
+Use relocation balance:
+
+Absolute terms contribute 0.
+Relative symbols contribute +1.
+Subtracting a relative term contributes -1.
+Final balance 0 means ABSOLUTE.
+Final balance +1 means RELATIVE.
+Any other final balance is invalid.
+
+Multiplication and division are allowed only when both operands are absolute expressions.
+3. Symbol and current-location resolution
+The evaluator should receive:
+
+The expression string.
+A symbol table or symbol lookup mechanism.
+The current LOCCTR value.
+
+Use the existing SYMTAB API if practical, but inspect src/symtab.py before deciding how to access symbols. Do not modify it.
+The special term * must evaluate to the current LOCCTR and be classified as RELATIVE.
+4. Error handling
+Reject:
+
+Undefined symbols.
+Invalid characters or malformed expressions.
+Division by zero.
+Unbalanced parentheses.
+Invalid relocation combinations.
+Multiplication or division involving relative expressions.
+
+Raise clear, meaningful exceptions that the caller can handle.
+5. Return structure
+Create a small result structure containing:
+
+value: evaluated integer.
+relocation: ABSOLUTE or RELATIVE.
+
+Keep the implementation readable and beginner-friendly. Use small helper functions and comments explaining the important logic.
+6. Report back
+After implementation, report:
+
+The functions/classes created.
+How symbol lookup works.
+How relocation balance is calculated.
+Which expressions are accepted and rejected.
+Confirmation that no existing files were modified.
+
+Do not commit or push anything.
+When Antigravity finishes, send me its report. We'll inspect the implementation before connecting it to Pass 1.
+
+You:
+Implementation of SIC/XE Expression Evaluator (src/expression.py)
+A standalone SIC/XE expression evaluator was implemented in the new file src/expression.py. No existing files were modified, and Python's eval() or exec() were not used.
+
+1. Classes and Functions Created
+
+EvaluationResult: Frozen dataclass returned to callers containing:      
+
+value: int: The final evaluated integer.
+relocation: str: Relocation status ('ABSOLUTE' or 'RELATIVE').
+Helper methods is_absolute() and is_relative().
+
+
+Exception Hierarchy:      
+
+ExpressionError: Base exception for expression evaluation failures.
+UndefinedSymbolError: Raised when a symbol referenced in an expression does not exist in SYMTAB.
+InvalidRelocationError: Raised when the relocation balance violates SIC/XE relocation rules.
+MalformedExpressionError: Raised for lexical, syntax, or parenthesis errors.
+
+
+evaluate_expression(): Main public entry point:   
+python
+def evaluate_expression(
+    expr: str,
+    symtab: Optional[Union[Dict[str, int], Any, Callable[[str], Optional[int]]]] = None,
+    locctr: int = 0,
+    symbol_relocation: Optional[Callable[[str], str]] = None,
+) -> EvaluationResult
+
+Internal Helper Classes:      
+
+_Token: Represents a token (NUMBER, SYMBOL, STAR, PLUS, MINUS, MUL, DIV, LPAREN, RPAREN, EOF) with character position.
+_tokenize(): Custom scanner that differentiates between binary multiplication * and the current-location term * (detected at start of expression or immediately after an operator or ().
+_InternalValue: Immutable container holding intermediate (value: int, balance: int).
+_Parser: Recursive-descent parser handling operator precedence without using eval():      
+Precedence 1: Parentheses () and primary terms (numbers, symbols, *).
+Precedence 2: Multiplication * and integer division /.
+Precedence 3: Addition + and subtraction -.
+
+
+
+
+
+
+2. How Symbol and Location Counter Lookup Works
+
+SYMTAB Access: _Parser._resolve_symbol(name) inspects the symtab argument without modifying src/symtab.py:      
+If symtab has a .lookup() method (the standard SymbolTable API), it calls symtab.lookup(name).
+If symtab is a callable, it invokes symtab(name).
+If symtab is a Python dict, it looks up the key (normalizing to uppercase).
+If the symbol is not found, UndefinedSymbolError is raised with the symbol name.
+
+
+Current Location Counter *:      
+The token * when used as a term evaluates to the integer argument locctr.
+It is assigned a relocation balance of +1 (inherently RELATIVE).
+
+
+
+
+3. How Relocation Balance Is Calculated
+The evaluator computes the algebraic balance of relocatable terms throughout the AST:
+
+Constants: Contribute 0 (absolute).
+User Symbols: Default to +1 (relative), or 0 if mapped as absolute via symbol_relocation.
+Current Location Counter *: Contributes +1 (relative).
+Addition (A + B): balance = balance_A + balance_B.
+Subtraction (A - B): balance = balance_A - balance_B.
+Unary Negation (-A): balance = -balance_A.
+Multiplication (A * B) & Division (A / B):      
+Strict enforcement: balance_A == 0 and balance_B == 0 are required.
+If either operand is relative (balance != 0), an InvalidRelocationError is raised.
+When both are absolute, the result balance is 0.
+
+
+Final Validation:      
+balance == 0: Expression is classified as 'ABSOLUTE'.
+balance == 1: Expression is classified as 'RELATIVE'.
+balance != 0 and balance != 1: An InvalidRelocationError is raised (e.g. REL + REL has balance 2, -REL has balance -1).
+
+
+
+
+4. Expressions Accepted and Rejected
+
+
+
+Expression
+Operands / Types
+Result
+Relocation Status
+Outcome
+
+
+
+100
+Decimal constant
+100
+ABSOLUTE
+Accepted
+
+
+-25
+Unary negation of constant
+-25
+ABSOLUTE
+Accepted
+
+
+10 + 2 * 5
+Precedence (2 * 5 first)
+20
+ABSOLUTE
+Accepted
+
+
+(10 + 2) * 5
+Grouping override
+60
+ABSOLUTE
+Accepted
+
+
+BUFFER
+Relative label at 0x1000
+4096
+RELATIVE
+Accepted
+
+
+BUFFER + 16
+Relative + Absolute
+4112
+RELATIVE
+Accepted
+
+
+BUFEND - BUFFER
+Relative - Relative
+80
+ABSOLUTE
+Accepted
+
+
+TARGET + (BUFEND - BUFFER)
+Relative + (Absolute)
+8272
+RELATIVE
+Accepted
+
+
+* + 3
+Current location (0x1020) + 3
+4131
+RELATIVE
+Accepted
+
+
+100 / 4
+Integer division
+25
+ABSOLUTE
+Accepted
+
+
+NONEXISTENT
+Symbol not in SYMTAB
+—
+—
+Rejected (UndefinedSymbolError)
+
+
+BUFFER + TARGET
+Relative + Relative (balance = 2)
+—
+—
+Rejected (InvalidRelocationError)
+
+
+100 - BUFFER
+Absolute - Relative (balance = -1)
+—
+—
+Rejected (InvalidRelocationError)
+
+
+BUFFER * 2
+Relative * Absolute
+—
+—
+Rejected (InvalidRelocationError)
+
+
+10 / 0
+Division by zero
+—
+—
+Rejected (ExpressionError)
+
+
+(10 + 5
+Missing closing parenthesis
+—
+—
+Rejected (MalformedExpressionError)
+
+
+
+5. Confirmation of File State
+
+src/expression.py: Created.
+No existing files (src/parser.py, src/pass1.py, src/pass2.py, src/symtab.py, etc.) were modified.
+No git commits or pushes were made.
+
+ChatGPT:
+Good progress. The evaluator is now isolated in src/expression.py, exactly as planned. The reported relocation rules also match the SIC/XE textbook examples.
+Before integrating it, I want to check a few details in the actual code:
+
+Division behavior: Does integer division truncate toward zero, or does it use Python's // behavior, which rounds negative results downward?
+Unary operators: Does it support expressions such as +BUFFER, -(BUFFER - 10), and 10 * -2?
+Symbol lookup: Does it correctly handle the actual SymbolTable.lookup() return value and distinguish a missing symbol from an address of zero?
+Tokenization: Does it correctly distinguish current-location * from multiplication in expressions such as 2 * 3, * + 3, and 2 * *?
+
+One important point: Since our project excludes EQU, all ordinary labels can currently be treated as relative. We don't need to add absolute-symbol support just for the sake of it.
+Please upload src/expression.py or paste its contents here. I'll review it before we move on to Pass 1 integration.
+
+You:
+📎 [Attached file: Pasted text(4).txt — TXT, 14 KB]
+
+ChatGPT:
+I reviewed the actual expression.py code. Overall, it's a good implementation: the recursive-descent parser is readable, it avoids eval(), and the relocation-balance logic is consistent with the SIC/XE rules we discussed.
+I found one issue worth fixing before integration, and one thing we should verify.
+1. Division with negative numbers
+Needs correction
+The implementation uses:
+result.value // rhs.value
+
+Python's // rounds down, not toward zero.
+For example:
+
+
+
+Expression
+Current result
+Truncation toward zero
+
+
+
+7 / 2
+3
+3
+
+
+-7 / 2
+-4
+-3
+
+
+7 / -2
+-4
+-3
+
+
+-7 / -2
+3
+3
+
+
+We should use integer division that truncates toward zero.
+2. Verify SYMTAB compatibility
+The evaluator calls:
+self.symbol_lookup.lookup(name)
+
+That looks reasonable, but I want to verify that it matches the actual SymbolTable.lookup() implementation and its return type.
+3. What already looks good
+
+Operator precedence.
+Parentheses.
+Unary negative numbers.
+Current-location *.
+Relative and absolute classification.
+Undefined-symbol handling.
+Division-by-zero handling.
+Rejection of invalid relocation combinations.
+No use of Python eval().
+
+Next step: Let's make only the division correction and verify SYMTAB compatibility. Don't integrate the evaluator into Pass 1 yet.
+I'll prepare a small Antigravity prompt for that.
+
+You:
+go ahead
+
+ChatGPT:
+Here's the next Antigravity prompt. It is deliberately limited to expression.py and symtab.py.
+We need to make one small correction and verify compatibility in the SIC/XE expression evaluator.
+1. Fix integer division
+In src/expression.py, locate the division implementation inside _parse_term().
+Currently it uses Python's // operator. This rounds negative results downward, whereas we want integer division that truncates toward zero.
+Examples of expected behavior:
+
+
+
+Expression
+Expected result
+
+
+
+7 / 2
+3
+
+
+-7 / 2
+-3
+
+
+7 / -2
+-3
+
+
+-7 / -2
+3
+
+
+Implement this without converting to floating-point numbers.
+Keep the existing division-by-zero handling.
+2. Verify SYMTAB compatibility
+Inspect src/symtab.py and check:
+
+What does SymbolTable.lookup(name) return?
+How does it represent a missing symbol?
+Does it return an integer address or a symbol-entry object?
+Is symbol lookup case-insensitive?
+
+Compare the actual API with _resolve_symbol() in src/expression.py.
+If there is a compatibility issue, make the smallest necessary correction in expression.py. Do not modify symtab.py.
+3. Scope restrictions
+
+Do not modify any other files.
+Do not integrate the evaluator into Pass 1 or Pass 2.
+Do not add tests or create new test files.
+Do not refactor unrelated code.
+Do not commit or push.
+
+4. Report
+Explain:
+
+How negative integer division is now handled.
+What SymbolTable.lookup() actually returns.
+Whether _resolve_symbol() was compatible.
+Which files were modified.
+
+Send me Antigravity's report afterward, and we'll decide whether the evaluator is ready for integration.
+
+You:
+mplementation of SIC/XE Expression Evaluator (src/expression.py)
+A standalone SIC/XE expression evaluator was implemented in the new file src/expression.py. No existing files were modified, and Python's eval() or exec() were not used.
+
+Classes and Functions Created
+EvaluationResult: Frozen dataclass returned to callers containing:
+value: int: The final evaluated integer.
+relocation: str: Relocation status ('ABSOLUTE' or 'RELATIVE').
+Helper methods is_absolute() and is_relative().
+Exception Hierarchy:
+ExpressionError: Base exception for expression evaluation failures.
+UndefinedSymbolError: Raised when a symbol referenced in an expression does not exist in SYMTAB.
+InvalidRelocationError: Raised when the relocation balance violates SIC/XE relocation rules.
+MalformedExpressionError: Raised for lexical, syntax, or parenthesis errors.
+evaluate_expression(): Main public entry point:
+python
+def evaluate_expression(
+ expr: str,
+ symtab: Optional[Union[Dict[str, int], Any, Callable[[str], Optional[int]]]] = None,
+ locctr: int = 0,
+ symbol_relocation: Optional[Callable[[str], str]] = None,
+) -> EvaluationResult
+Internal Helper Classes:
+_Token: Represents a token (NUMBER, SYMBOL, STAR, PLUS, MINUS, MUL, DIV, LPAREN, RPAREN, EOF) with character position.
+_tokenize(): Custom scanner that differentiates between binary multiplication * and the current-location term * (detected at start of expression or immediately after an operator or ().
+_InternalValue: Immutable container holding intermediate (value: int, balance: int).
+_Parser: Recursive-descent parser handling operator precedence without using eval():
+Precedence 1: Parentheses () and primary terms (numbers, symbols, *).
+Precedence 2: Multiplication * and integer division /.
+Precedence 3: Addition + and subtraction -.
+How Symbol and Location Counter Lookup Works
+SYMTAB Access: _Parser._resolve_symbol(name) inspects the symtab argument without modifying src/symtab.py:
+If symtab has a .lookup() method (the standard SymbolTable API), it calls symtab.lookup(name).
+If symtab is a callable, it invokes symtab(name).
+If symtab is a Python dict, it looks up the key (normalizing to uppercase).
+If the symbol is not found, UndefinedSymbolError is raised with the symbol name.
+Current Location Counter *:
+The token * when used as a term evaluates to the integer argument locctr.
+It is assigned a relocation balance of +1 (inherently RELATIVE).
+How Relocation Balance Is Calculated
+
+The evaluator computes the algebraic balance of relocatable terms throughout the AST:
+Constants: Contribute 0 (absolute).
+User Symbols: Default to +1 (relative), or 0 if mapped as absolute via symbol_relocation.
+Current Location Counter *: Contributes +1 (relative).
+Addition (A + B): balance = balance_A + balance_B.
+Subtraction (A - B): balance = balance_A - balance_B.
+Unary Negation (-A): balance = -balance_A.
+Multiplication (A * B) & Division (A / B):
+Strict enforcement: balance_A == 0 and balance_B == 0 are required.
+If either operand is relative (balance != 0), an InvalidRelocationError is raised.
+When both are absolute, the result balance is 0.
+Final Validation:
+balance == 0: Expression is classified as 'ABSOLUTE'.
+balance == 1: Expression is classified as 'RELATIVE'.
+balance != 0 and balance != 1: An InvalidRelocationError is raised (e.g. REL + REL has balance 2, -REL has balance -1).
+4. Expressions Accepted and Rejected
+Expression	Operands / Types	Result	Relocation Status	Outcome
+100	Decimal constant	100	ABSOLUTE	Accepted
+-25	Unary negation of constant	-25	ABSOLUTE	Accepted
+10 + 2 * 5	Precedence (2 * 5 first)	20	ABSOLUTE	Accepted
+(10 + 2) * 5	Grouping override	60	ABSOLUTE	Accepted
+BUFFER	Relative label at 0x1000	4096	RELATIVE	Accepted
+BUFFER + 16	Relative + Absolute	4112	RELATIVE	Accepted
+BUFEND - BUFFER	Relative - Relative	80	ABSOLUTE	Accepted
+TARGET + (BUFEND - BUFFER)	Relative + (Absolute)	8272	RELATIVE	Accepted
+
+
+3   Current location (0x1020) + 3   4131    RELATIVE    Accepted
+100 / 4	Integer division	25	ABSOLUTE	Accepted
+NONEXISTENT	Symbol not in SYMTAB	—	—	Rejected (UndefinedSymbolError)
+BUFFER + TARGET	Relative + Relative (balance = 2)	—	—	Rejected (InvalidRelocationError)
+100 - BUFFER	Absolute - Relative (balance = -1)	—	—	Rejected (InvalidRelocationError)
+BUFFER * 2	Relative * Absolute	—	—	Rejected (InvalidRelocationError)
+10 / 0	Division by zero	—	—	Rejected (ExpressionError)
+(10 + 5	Missing closing parenthesis	—	—	Rejected (MalformedExpressionError)
+
+
+
+
+Confirmation of File State
+src/expression.py: Created.
+No existing files (src/parser.py, src/pass1.py, src/pass2.py, src/symtab.py, etc.) were modified.
+No git commits or pushes were made.
+We need to make one small correction and verify compatibility in the SIC/XE expression evaluator.
+
+1. Fix integer division
+In src/expression.py, locate the division implementation inside _parse_term().
+Currently it uses Python's // operator. This rounds negative results downward, whereas we want integer division that truncates toward zero.
+Examples of expected behavior:
+
+
+
+Expression
+Expected result
+
+
+
+7 / 2
+3
+
+
+-7 / 2
+-3
+
+
+7 / -2
+-3
+
+
+-7 / -2
+3
+
+
+Implement this without converting to floating-point numbers.
+Keep the existing division-by-zero handling.
+2. Verify SYMTAB compatibility
+Inspect src/symtab.py and check:
+
+What does SymbolTable.lookup(name) return?
+How does it represent a missing symbol?
+Does it return an integer address or a symbol-entry object?
+Is symbol lookup case-insensitive?
+
+Compare the actual API with _resolve_symbol() in src/expression.py.
+If there is a compatibility issue, make the smallest necessary correction in expression.py. Do not modify symtab.py.
+3. Scope restrictions
+
+Do not modify any other files.
+Do not integrate the evaluator into Pass 1 or Pass 2.
+Do not add tests or create new test files.
+Do not refactor unrelated code.
+Do not commit or push.
+
+4. Report
+Explain:
+
+How negative integer division is now handled.
+What SymbolTable.lookup() actually returns.
+Whether _resolve_symbol() was compatible.
+Which files were modified.
+Integer Division Fix
+
+In src/expression.py inside _parse_term(), integer division was updated to truncate toward zero without floating-point conversions:
+python
+Truncate toward zero integer division without using float conversions
+a = result.value
+b = rhs.value
+sign = -1 if (a < 0) ^ (b < 0) else 1
+div_val = sign * (abs(a) // abs(b))
+result = _InternalValue(
+    value=div_val,
+    balance=0,
+)
+Verified Behavior:
+7 / 2
+→
+→ 3
+-7 / 2
+→
+→ -3
+7 / -2
+→
+→ -3
+-7 / -2
+→
+→ 3
+Division by zero raises ExpressionError("Division by zero in expression.").
+2. SYMTAB API Compatibility Verification
+Inspection of src/symtab.py:L120-L135:
+What SymbolTable.lookup(name) returns: Returns the symbol's memory address as an int (e.g. 0x1000 or 4096).
+How missing symbols are represented: Returns None.
+Return Type: An integer address, not a SymbolEntry object (get_entry(name) is available for the full object, whereas lookup(name) directly returns entry.address).
+Case-Insensitivity: Yes, SymbolTable.lookup() explicitly calls name.strip().upper() on line 132 before looking up in self._symbols.
+Compatibility with _resolve_symbol() in src/expression.py:
+_resolve_symbol() was designed around hasattr(self.symbol_lookup, "lookup") and directly invokes symtab.lookup(name).
+It expects an integer or None on missing, raising UndefinedSymbolError when None is returned.
+Because SymbolTable.lookup() returns int (or None), it is 100% compatible without needing changes.
+3. Files Modified
+src/expression.py: Division truncation update only.
+No other files were modified, no new test files were created, and no git commits or pushes were made.
+
+ChatGPT:
+Good. This is a successful correction, and the evaluator is now ready for integration.
+Review of Antigravity's report
+
+Integer division: The correction is right. It uses absolute values to calculate the quotient, then restores the correct sign. It avoids floating-point precision problems.
+SYMTAB compatibility: Confirmed. lookup() returns an integer address or None, and it handles symbol names case-insensitively. That matches what the evaluator expects.
+Scope: Only src/expression.py was modified, as requested.
+
+I don't see a reason to change anything else in the standalone evaluator based on this report.
+Next step: Integrate expressions into Pass 2
+The safest next step is to connect the evaluator to WORD processing.
+For example:
+BUFFER  RESW  1
+BUFEND  RESW  1
+LENGTH  WORD  BUFEND-BUFFER
+PTR     WORD  BUFFER
+
+The assembler should:
+
+Evaluate BUFEND-BUFFER as an absolute expression.
+Evaluate BUFFER as a relative expression.
+Generate the correct three-byte object code.
+Generate an M record for PTR, because its relative address needs relocation.
+Not generate an M record for LENGTH, because the difference between two relative addresses is absolute.
+
+For a three-byte WORD, the modification record uses 06 half-bytes. This is separate from the 05 half-bytes used for Format 4 instructions. 
+We'll keep this integration limited to Pass 2 and avoid changing Pass 1 or unrelated files.
+
+You:
+ok whatever the pdf says
+
+ChatGPT:
+I checked the actual project guide PDF again. We'll follow its requirements, not add features just because they exist in the textbook.
+The guide explicitly requires:
+
+Expression evaluation as part of /src.
+WORD to support three-byte values and reject malformed or unrepresentable values.
+Relative WORD values to be relocated when necessary.
+Modification records only for fields whose values must change when the program is relocated.
+At least one invalid expression in the final testing checklist.
+
+It also explicitly excludes EQU, ORG, EXTDEF, EXTREF, USE, and CSECT. We will not implement those.
+
+ChatGPT:
+I checked the actual project guide PDF again. We'll follow its requirements, not add features just because they exist in the textbook.
+The guide explicitly requires:
+
+Expression evaluation as part of /src.
+WORD to support three-byte values and reject malformed or unrepresentable values.
+Relative WORD values to be relocated when necessary.
+Modification records only for fields whose values must change when the program is relocated.
+At least one invalid expression in the final testing checklist.
+
+It also explicitly excludes EQU, ORG, EXTDEF, EXTREF, USE, and CSECT. We will not implement those. 
+The textbook also confirms that expressions support +, -, *, /, constants, symbols, and * for the current LOCCTR. It gives the same absolute-versus-relative rules implemented in expression.py.  
+One detail: The PDFs define modification-record lengths in half-bytes and say a WORD is three bytes, but they don't explicitly state the WORD modification length as 06. That value follows from the field size: three bytes = six half-bytes.
+Proposed next implementation step
+Integrate the evaluator into the existing WORD handling in src/pass2.py only:
+
+Evaluate the operand using the completed SYMTAB and that WORD statement's LOCCTR.
+Encode the result as a three-byte, big-endian value.
+If the result is relative, generate an M record for the word's address field.
+If absolute, generate no M record.
+Report invalid expressions without treating the assembly as successful.
+
+Before we change code, explain this one design choice in your own words: Why should WORD BUFEND-BUFFER produce no modification record, while WORD BUFFER should produce one? This will make sure the relocation behavior is clear before integration.
+
+ChatGPT:
+The textbook also confirms that expressions support +, -, *, /, constants, symbols, and * for the current LOCCTR. It gives the same absolute-versus-relative rules implemented in expression.py.  
+One detail: The PDFs define modification-record lengths in half-bytes and say a WORD is three bytes, but they don't explicitly state the WORD modification length as 06. That value follows from the field size: three bytes = six half-bytes.
+Proposed next implementation step
+Integrate the evaluator into the existing WORD handling in src/pass2.py only:
+
+Evaluate the operand using the completed SYMTAB and that WORD statement's LOCCTR.
+Encode the result as a three-byte, big-endian value.
+If the result is relative, generate an M record for the word's address field.
+If absolute, generate no M record.
+Report invalid expressions without treating the assembly as successful.
+
+Before we change code, explain this one design choice in your own words: Why should WORD BUFEND-BUFFER produce no modification record, while WORD BUFFER should produce one? This will make sure the relocation behavior is clear before integration.
+
+You:
+tell me and then tell me the promt
+
+ChatGPT:
+1. Why do the two WORD expressions behave differently?
+The key is relocation: what happens if the loader moves the assembled program to a different memory address?
+Consider:
+BUFFER  RESW 1
+BUFEND  RESW 1
+LENGTH  WORD BUFEND-BUFFER
+PTR     WORD BUFFER
+
+WORD BUFEND-BUFFER
+Suppose:
+
+BUFFER = 1000
+BUFEND = 1003
+
+The expression evaluates to:
+[
+1003-1000=3
+]
+If the loader moves the program, both addresses move by the same amount. For example:
+[
+(5000+1003)-(5000+1000)=3
+]
+The result stays 3. It is an absolute expression, so it does not need modification.
+WORD BUFFER
+The expression evaluates to 1000.
+If the loader moves the program from address 1000 to 5000, the stored address must also change from 1000 to 5000.
+It is a relative expression, so the assembler must generate an M record telling the loader to modify that field.
+Because a WORD is three bytes, its modification length is six half-bytes (06).
+Remember: Absolute values stay the same when the program moves. Relative addresses must be adjusted.
+
+ChatGPT:
+1. Why do the two WORD expressions behave differently?
+The key is relocation: what happens if the loader moves the assembled program to a different memory address?
+Consider:
+BUFFER  RESW 1
+BUFEND  RESW 1
+LENGTH  WORD BUFEND-BUFFER
+PTR     WORD BUFFER
+
+WORD BUFEND-BUFFER
+Suppose:
+
+BUFFER = 1000
+BUFEND = 1003
+
+The expression evaluates to:
+[
+1003-1000=3
+]
+If the loader moves the program, both addresses move by the same amount. For example:
+[
+(5000+1003)-(5000+1000)=3
+]
+The result stays 3. It is an absolute expression, so it does not need modification.
+WORD BUFFER
+The expression evaluates to 1000.
+If the loader moves the program from address 1000 to 5000, the stored address must also change from 1000 to 5000.
+It is a relative expression, so the assembler must generate an M record telling the loader to modify that field.
+Because a WORD is three bytes, its modification length is six half-bytes (06).
+Remember: Absolute values stay the same when the program moves. Relative addresses must be adjusted.
+2. Antigravity prompt
+This is the next bounded task. It follows the project guide and keeps the change inside Pass 2.
+We are integrating the standalone expression evaluator from src/expression.py into the SIC/XE assembler.
+Objective
+Add expression support to WORD processing in src/pass2.py, following the SIC/XE Project Guide, Section 4.3 and Section 4.4.
+1. Inspect before editing
+Inspect:
+
+src/expression.py
+src/pass2.py
+The relevant Pass 1 result and intermediate-record structures.
+The existing modification-record generation logic.
+
+Understand how Pass 2 currently gets the SYMTAB, each WORD statement's LOCCTR, the program origin, and modification records.
+2. Integrate expression evaluation into WORD
+Replace the current simple WORD operand conversion with evaluate_expression().
+Pass the evaluator:
+
+The WORD operand.
+The completed SYMTAB.
+The LOCCTR belonging to that WORD statement.
+
+Support the expression syntax already implemented in expression.py:
+
+Constants.
+Symbols.
+Current location *.
++, -, *, /.
+Parentheses and operator precedence.
+
+Do not reimplement the expression parser.
+3. Generate WORD object code
+
+Encode the evaluated result into exactly three bytes.
+Use big-endian byte order.
+Preserve the existing WORD representable-value checks and error handling.
+An absolute expression must not generate an M record.
+A relative expression must generate an M record because its stored address needs relocation.
+
+For a relative WORD:
+
+Modification length: 06 half-bytes (three bytes).
+Modification location: the WORD's starting address relative to the program origin.
+Follow the existing M-record formatting conventions.
+
+Do not change the existing Format 4 modification-record behavior (05 half-bytes).
+4. Error handling
+If expression evaluation fails because of an undefined symbol, invalid relocation, malformed expression, or division by zero:
+
+Report a useful diagnostic associated with the source line.
+Mark assembly as unsuccessful.
+Do not silently generate valid-looking object code for the invalid WORD.
+
+5. Scope restrictions
+
+Modify src/pass2.py only, unless an absolutely necessary compatibility issue is discovered. If another file appears to require changes, stop and report why instead.
+Do not modify Pass 1.
+Do not modify src/expression.py.
+Do not implement EQU, ORG, EXTDEF, EXTREF, USE, or CSECT.
+Do not refactor unrelated code.
+Do not add a large test suite or unnecessary test files.
+Do not commit or push.
+
+6. Focused verification
+Verify these cases using the existing project setup without creating unnecessary test files:
+
+WORD 100 — three-byte absolute value, no M record.
+WORD BUFEND-BUFFER — absolute result, no M record.
+WORD BUFFER — relative result, M record with length 06.
+WORD BUFFER+3 — relative result, M record with length 06.
+An invalid expression such as WORD BUFFER+TARGET — assembly failure with a useful diagnostic.
+
+Also verify that existing Format 4 modification records remain unchanged.
+7. Final report
+Explain:
+
+How WORD expressions are evaluated.
+How absolute and relative results are distinguished.
+How WORD modification records are generated.
+Which files were modified.
+The results of each focused verification case.
+
+Once Antigravity finishes, send me its report. We'll inspect the implementation before moving on.
+
+ChatGPT:
+2. Antigravity prompt
+This is the next bounded task. It follows the project guide and keeps the change inside Pass 2.
+We are integrating the standalone expression evaluator from src/expression.py into the SIC/XE assembler.
+Objective
+Add expression support to WORD processing in src/pass2.py, following the SIC/XE Project Guide, Section 4.3 and Section 4.4.
+1. Inspect before editing
+Inspect:
+
+src/expression.py
+src/pass2.py
+The relevant Pass 1 result and intermediate-record structures.
+The existing modification-record generation logic.
+
+Understand how Pass 2 currently gets the SYMTAB, each WORD statement's LOCCTR, the program origin, and modification records.
+2. Integrate expression evaluation into WORD
+Replace the current simple WORD operand conversion with evaluate_expression().
+Pass the evaluator:
+
+The WORD operand.
+The completed SYMTAB.
+The LOCCTR belonging to that WORD statement.
+
+Support the expression syntax already implemented in expression.py:
+
+Constants.
+Symbols.
+Current location *.
++, -, *, /.
+Parentheses and operator precedence.
+
+Do not reimplement the expression parser.
+3. Generate WORD object code
+
+Encode the evaluated result into exactly three bytes.
+Use big-endian byte order.
+Preserve the existing WORD representable-value checks and error handling.
+An absolute expression must not generate an M record.
+A relative expression must generate an M record because its stored address needs relocation.
+
+For a relative WORD:
+
+Modification length: 06 half-bytes (three bytes).
+Modification location: the WORD's starting address relative to the program origin.
+Follow the existing M-record formatting conventions.
+
+Do not change the existing Format 4 modification-record behavior (05 half-bytes).
+4. Error handling
+If expression evaluation fails because of an undefined symbol, invalid relocation, malformed expression, or division by zero:
+
+Report a useful diagnostic associated with the source line.
+Mark assembly as unsuccessful.
+Do not silently generate valid-looking object code for the invalid WORD.
+
+5. Scope restrictions
+
+Modify src/pass2.py only, unless an absolutely necessary compatibility issue is discovered. If another file appears to require changes, stop and report why instead.
+Do not modify Pass 1.
+Do not modify src/expression.py.
+Do not implement EQU, ORG, EXTDEF, EXTREF, USE, or CSECT.
+Do not refactor unrelated code.
+Do not add a large test suite or unnecessary test files.
+Do not commit or push.
+
+6. Focused verification
+Verify these cases using the existing project setup without creating unnecessary test files:
+
+WORD 100 — three-byte absolute value, no M record.
+WORD BUFEND-BUFFER — absolute result, no M record.
+WORD BUFFER — relative result, M record with length 06.
+WORD BUFFER+3 — relative result, M record with length 06.
+An invalid expression such as WORD BUFFER+TARGET — assembly failure with a useful diagnostic.
+
+Also verify that existing Format 4 modification records remain unchanged.
+7. Final report
+Explain:
+
+How WORD expressions are evaluated.
+How absolute and relative results are distinguished.
+How WORD modification records are generated.
+Which files were modified.
+The results of each focused verification case.
+
+Once Antigravity finishes, send me its report. We'll inspect the implementation before moving on.
+
+You:
+Blocker & Compatibility Issue Report
+Per your explicit instruction under Section 5 (Scope restrictions):
+
+"Modify src/pass2.py only, unless an absolutely necessary compatibility issue is discovered. If another file appears to require changes, stop and report why instead."
+
+During pre-implementation inspection and verification, an absolutely necessary compatibility issue was discovered in src/pass1.py.
+
+Why Pass 1 Blocks Expression Support
+In src/pass1.py:L280-L290:
+python
+elif line.base_mnemonic == "WORD":
+# WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
+if line.operand is None:
+        errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
+else:
+        op_str = line.operand.strip()
+if not re.fullmatch(r"[+-]?\d+", op_str):
+            errors.append(
+f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+)
+
+Pass 1 Errors Propagate into Pass 2:      
+run_pass2(pass1_result) in src/pass2.py:458 initializes its error list directly with Pass 1's errors: errors: List[str] = list(pass1_result.errors).
+
+src/main.py halts execution before Pass 2 ever runs if not pass1_result.is_success.
+
+When Pass 1 encounters any non-decimal integer operand on WORD (such as WORD BUFFER, WORD BUFEND-BUFFER, or WORD BUFFER+3), it immediately logs an error:   
+text
+Invalid decimal integer 'BUFFER' for WORD directive on line X.
+
+This marks pass1_result.is_success = False.
+
+
+
+LOCCTR is Not Advanced:      
+Because re.fullmatch(r"[+-]?\d+", op_str) fails, size remains None in Pass 1.
+Consequently, locctr += size does not execute, so Pass 1 fails to allocate the 3 bytes for WORD.
+All subsequent symbols in SYMTAB receive wrong memory addresses (offset by 3 bytes per WORD statement).
+
+
+
+
+Concrete Reproduction
+Testing WORD BUFEND-BUFFER and WORD BUFFER against run_pass1():
+python
+src = '''PROG START 1000
+BUFFER RESB 10
+BUFEND RESB 1
+W1     WORD BUFEND-BUFFER
+W2     WORD BUFFER
+       END PROG'''
+p1 = run_pass1(parse_source(src))
+print(p1.is_success)  # False
+print(p1.errors)      # ["Invalid decimal integer 'BUFEND-BUFFER' for WORD directive on line 4.",
+#  "Invalid decimal integer 'BUFFER' for WORD directive on line 5."]
+Because of this validation in src/pass1.py, even if src/pass2.py fully implements expression evaluation and M-record generation, any assembly containing symbolic or expression WORD statements will fail Pass 1 before Pass 2 can generate object code.
+
+How to Proceed
+To support expressions in WORD across the assembler, src/pass1.py must be adjusted to allow non-empty expression strings for WORD (advancing LOCCTR by 3 bytes for each WORD statement).
+Would you like permission to update src/pass1.py alongside src/pass2.py to allow expression operands on WORD?
+
+ChatGPT:
+Yes. Approve the change to src/pass1.py alongside src/pass2.py. The report identifies a genuine blocker, and the proposed change is necessary.
+The important distinction is:
+
+Pass 1: It only needs to confirm that the WORD operand is present and reserve exactly 3 bytes. It should not try to evaluate the expression.
+Pass 2: It evaluates the expression, checks whether the result is absolute or relative, generates the 3-byte value, and creates an M record when relocation is required.
+
+For example, WORD BUFFER must reserve 3 bytes in Pass 1 even though BUFFER won't be evaluated until Pass 2. Otherwise, subsequent symbol addresses will be incorrect.
+Send this revised prompt to Antigravity
+Proceed with the WORD expression integration, including the necessary Pass 1 compatibility fix.
+The previous inspection identified that src/pass1.py currently accepts only decimal integers for WORD operands. This prevents symbolic and arithmetic WORD expressions from reaching Pass 2 and also prevents LOCCTR from advancing by 3 bytes.
+1. Update src/pass1.py
+Modify WORD handling so that:
+
+A missing or empty operand is still rejected.
+Any non-empty operand is accepted for Pass 1 allocation, including expressions and symbols.
+Every valid WORD statement advances LOCCTR by exactly 3 bytes.
+Preserve existing address-space overflow checks.
+Remove the decimal-integer-only restriction for WORD operands.
+
+Do not evaluate expressions in Pass 1. Expression evaluation belongs in Pass 2.
+2. Update src/pass2.py
+Integrate the existing evaluate_expression() function from src/expression.py into WORD object-code generation.
+For each WORD statement:
+
+Pass its operand, the completed SYMTAB, and the WORD statement's LOCCTR to the evaluator.
+Encode the resulting value as exactly 3 bytes, most significant byte first.
+Preserve the existing signed 24-bit WORD range: -8,388,608 through 8,388,607.
+If the expression is ABSOLUTE, generate the object code without an M record.
+If the expression is RELATIVE, generate an M record with a length of 06 half-bytes.
+Calculate the M record location relative to the program origin, using the beginning of the WORD field.
+Preserve the existing Format 4 M-record behavior (05 half-bytes).
+
+3. Error handling
+Ensure invalid WORD expressions produce meaningful line-specific errors, including:
+
+Undefined symbols.
+Invalid relocation combinations.
+Malformed expressions.
+Division by zero.
+Values outside the signed 24-bit range.
+
+An invalid expression must not produce valid-looking object code.
+4. Verification
+Use a small number of focused checks:
+
+WORD 100 — absolute value, no M record.
+WORD BUFEND-BUFFER — absolute expression, no M record.
+WORD BUFFER — relative expression, M record of length 06.
+WORD BUFFER+3 — relative expression, M record of length 06.
+WORD BUFFER+TARGET — invalid relocation expression, assembly fails.
+Confirm that symbols appearing after WORD statements have correct addresses.
+Confirm that existing Format 4 M records still use 05 half-bytes.
+
+5. Scope restrictions
+
+Modify only src/pass1.py and src/pass2.py.
+Do not modify src/expression.py or other files unless an absolutely necessary compatibility issue is discovered. If so, stop and report it first.
+Do not implement EQU, ORG, or other excluded directives.
+Do not refactor unrelated code.
+Do not create a large test suite.
+Do not commit or push anything.
+
+6. Final report
+Explain:
+
+What changed in Pass 1 and why.
+How Pass 2 evaluates and encodes WORD expressions.
+How relocation is determined and how M records are generated.
+Which focused checks were performed and their actual results.
+Which files were modified.
+
+One thing to watch: WORD BUFEND-BUFFER should be absolute, so it must not generate an M record. WORD BUFFER is relative, so it must generate one. That's the key distinction we'll check in the implementation report.

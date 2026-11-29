@@ -1,0 +1,1341 @@
+Explain Assembler Project Steps (10)
+====================================
+
+ChatGPT:
+Good! Your output tells us two things:
+
+python -m py_compile src/pass1.py succeeded. No output means Python found no syntax errors in pass1.py.
+Pytest isn't installed. That's why the test command couldn't run. It doesn't mean your code failed.
+
+Step 1 — Install pytest
+In the same terminal, run:
+python -m pip install pytest
+
+Wait for the installation to finish.
+Step 2 — Run the tests again
+python -m pytest test/test_pass1.py -v
+
+Send me the output, and we'll check whether Pass 1 is working correctly.
+One note: running python src/pass1.py directly produced no output because pass1.py doesn't have a standalone execution section. That's expected; we'll run it through the assembler's main entry point later.
+
+You:
+PS C:\Users\dodoz.gemini\antigravity\scratch\241006327-SICXE> python -m pytest test/test_pass1.py
+======================================== test session starts ========================================
+platform win32 -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0
+rootdir: C:\Users\dodoz.gemini\antigravity\scratch\241006327-SICXE
+collected 0 items                                                                                    
+======================================= no tests ran in 0.13s =======================================
+PS C:\Users\dodoz.gemini\antigravity\scratch\241006327-SICXE>
+
+ChatGPT:
+Pytest is installed and working, but there's one issue:
+0 tests collected
+This means pytest couldn't find any tests inside test/test_pass1.py. It does not mean the tests passed.
+Let's check why
+Run this command:
+Get-Content test/test_pass1.py
+
+It will display the contents of that file.
+Send me the output. I want to check whether:
+
+The file is empty.
+The test functions don't start with test_.
+The file contains ordinary Python checks rather than pytest tests.
+
+Don't change anything yet. Let's identify the reason first.
+
+You:
+PS C:\Users\dodoz.gemini\antigravity\scratch\241006327-SICXE> Get-Content test/test_pass1.py
+"""
+test_pass1.py - Focused Developmental Tests for SIC/XE Pass 1 (Stage 1)
+Verifies:
+
+Case 1: START directive with hex address and Format 1 instruction (size 1).
+Case 2: Format 2 instructions (size 2).
+Case 3: Format 3 (size 3) and extended Format 4 (size 4) instructions.
+Case 4: Default starting address 0 (when START absent), SYMTAB label insertion,
+    duplicate symbol detection, and program length calculation.
+
+"""
+import sys
+import os
+Ensure src is in module path
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(file), "..", "src")))
+from parser import parse_source
+from pass1 import run_pass1, IntermediateRecord, Pass1Result
+def run_tests():
+    total_passed = 0
+    total_failed = 0
+def assert_test(condition, test_name, details=""):
+    nonlocal total_passed, total_failed
+    if condition:
+        print(f"  [PASS] {test_name}")
+        total_passed += 1
+    else:
+        print(f"  [FAIL] {test_name}" + (f" - {details}" if details else ""))
+        total_failed += 1
+
+print("=" * 65)
+print("DEVELOPMENTAL TEST SUITE: SIC/XE PASS 1 (STAGE 1)")
+print("=" * 65)
+
+# -------------------------------------------------------------
+# Case 1: START Directive & Format 1 Instructions (Size 1)
+# -------------------------------------------------------------
+print("\n--- Case 1: START (Hex Address) & Format 1 (Size 1) ---")
+src1 = """\
+
+PROG1   START   1000
+        FIX
+        FLOAT
+        HIO
+        END     PROG1
+"""
+    p1 = run_pass1(parse_source(src1))
+    assert_test(p1.is_success, "Pass 1 succeeded with no errors")
+    assert_test(p1.program_name == "PROG1", f"Program name is 'PROG1' (got {p1.program_name})")
+    assert_test(p1.start_address == 0x1000, f"Starting address is 0x1000 (got {hex(p1.start_address)})")
+# Check intermediate records LOCCTR
+# Line 1: START @ 0x1000
+# Line 2: FIX @ 0x1000 (size 1) -> advances to 0x1001
+# Line 3: FLOAT @ 0x1001 (size 1) -> advances to 0x1002
+# Line 4: HIO @ 0x1002 (size 1) -> advances to 0x1003
+# Line 5: END @ 0x1003
+recs1 = p1.intermediate_records
+assert_test(len(recs1) == 5, f"5 intermediate records created (got {len(recs1)})")
+assert_test(recs1[0].locctr == 0x1000, f"START address is 0x1000 (got {recs1[0].get_hex_locctr()})")
+assert_test(recs1[1].locctr == 0x1000, f"FIX assigned address 0x1000 (got {recs1[1].get_hex_locctr()})")
+assert_test(recs1[2].locctr == 0x1001, f"FLOAT assigned address 0x1001 (got {recs1[2].get_hex_locctr()})")
+assert_test(recs1[3].locctr == 0x1002, f"HIO assigned address 0x1002 (got {recs1[3].get_hex_locctr()})")
+assert_test(recs1[4].locctr == 0x1003, f"END assigned address 0x1003 (got {recs1[4].get_hex_locctr()})")
+assert_test(p1.program_length == 3, f"Program length is 3 bytes (got {p1.program_length})")       
+
+# -------------------------------------------------------------
+# Case 2: Format 2 Instructions (Size 2)
+# -------------------------------------------------------------
+print("\n--- Case 2: Format 2 Instructions (Size 2) ---")
+src2 = """\
+
+PROG2   START   2000
+        CLEAR   X
+        COMPR   A,S
+        TIXR    T
+        END
+"""
+    p2 = run_pass1(parse_source(src2))
+    assert_test(p2.is_success, "Pass 1 succeeded with no errors")
+    recs2 = p2.intermediate_records
+    # CLEAR X @ 0x2000 (size 2) -> 0x2002
+    # COMPR A,S @ 0x2002 (size 2) -> 0x2004
+    # TIXR T @ 0x2004 (size 2) -> 0x2006
+    # END @ 0x2006
+    assert_test(recs2[1].locctr == 0x2000, f"CLEAR X assigned address 0x2000 (got {recs2[1].get_hex_locctr()})")
+    assert_test(recs2[2].locctr == 0x2002, f"COMPR A,S assigned address 0x2002 (got {recs2[2].get_hex_locctr()})")
+    assert_test(recs2[3].locctr == 0x2004, f"TIXR T assigned address 0x2004 (got {recs2[3].get_hex_locctr()})")
+    assert_test(recs2[4].locctr == 0x2006, f"END assigned address 0x2006 (got {recs2[4].get_hex_locctr()})")
+    assert_test(p2.program_length == 6, f"Program length is 6 bytes (got {p2.program_length})")       
+# -------------------------------------------------------------
+# Case 3: Format 3 (Size 3) & Format 4 Extended (Size 4)
+# -------------------------------------------------------------
+print("\n--- Case 3: Format 3 (Size 3) & Format 4 (Size 4) ---")
+src3 = """\
+
+PROG3   START   0
+        LDA     ALPHA
+        +JSUB   BETA
+        STA     GAMMA
+        END
+"""
+    p3 = run_pass1(parse_source(src3))
+    assert_test(p3.is_success, "Pass 1 succeeded with no errors")
+    recs3 = p3.intermediate_records
+    # LDA ALPHA @ 0x0000 (size 3) -> 0x0003
+    # +JSUB BETA @ 0x0003 (size 4) -> 0x0007
+    # STA GAMMA @ 0x0007 (size 3) -> 0x000A
+    # END @ 0x000A (10)
+    assert_test(recs3[1].locctr == 0, f"LDA assigned address 0x0000 (got {recs3[1].get_hex_locctr()})")
+    assert_test(recs3[2].locctr == 3, f"+JSUB assigned address 0x0003 (got {recs3[2].get_hex_locctr()})")
+    assert_test(recs3[3].locctr == 7, f"STA assigned address 0x0007 (got {recs3[3].get_hex_locctr()})")
+    assert_test(recs3[4].locctr == 10, f"END assigned address 0x000A (got {recs3[4].get_hex_locctr()})")
+    assert_test(p3.program_length == 10, f"Program length is 10 bytes (got {p3.program_length})")     
+# -------------------------------------------------------------
+# Case 4: Default Start 0, SYMTAB Insertion, Duplicate Label
+# -------------------------------------------------------------
+print("\n--- Case 4: Default Start 0, SYMTAB, Duplicate Label ---")
+src4 = """\
+
+. Comment line before start
+FIRST   LDA     ALPHA
+SECOND  CLEAR   X
+FIRST   STA     BETA
+        END
+"""
+    p4 = run_pass1(parse_source(src4))
+    # Starting address defaults to 0
+    assert_test(p4.start_address == 0, f"Default start address is 0 (got {p4.start_address})")
+    assert_test(p4.program_name is None, "Program name is None when START absent")
+# SYMTAB should have FIRST at 0, SECOND at 3
+assert_test(p4.symtab.lookup("FIRST") == 0, f"FIRST in SYMTAB at 0 (got {p4.symtab.lookup('FIRST')})")
+assert_test(p4.symtab.lookup("SECOND") == 3, f"SECOND in SYMTAB at 3 (got {p4.symtab.lookup('SECOND')})")
+
+# Duplicate label error should be recorded
+assert_test(not p4.is_success, "Pass 1 flags duplicate symbol error")
+assert_test(any("duplicate symbol" in e.lower() for e in p4.errors),
+            "Errors list identifies duplicate symbol error")
+
+# Total program length: FIRST(3) + SECOND(2) + STA(3) = 8 bytes
+assert_test(p4.program_length == 8, f"Program length is 8 bytes (got {p4.program_length})")       
+
+# -------------------------------------------------------------
+# Summary
+# -------------------------------------------------------------
+print("\n" + "=" * 65)
+print(f"FINAL RESULT: {total_passed} PASSED, {total_failed} FAILED")
+print("=" * 65)
+
+if total_failed > 0:
+    sys.exit(1)
+
+if name == "main":
+    run_tests()
+
+ChatGPT:
+Ah, found the issue. Your test file is not empty. It contains four test cases and a custom testing function named run_tests().
+The reason pytest reports 0 items is that pytest automatically discovers functions whose names start with test_. Your file only defines run_tests(), so pytest doesn't recognize it.
+The simplest solution
+You don't need to modify the file. Run it directly:
+python test/test_pass1.py
+
+Your custom test runner will execute all four cases and print a summary, something like:
+FINAL RESULT: 29 PASSED, 0 FAILED
+
+(The actual result may differ.)
+Why this is fine: Your project uses a custom test runner rather than pytest's automatic test discovery. There's no need to rewrite the tests just to make pytest recognize them.
+Run that command and send me the result.
+
+You:
+just skip this
+
+ChatGPT:
+Sure. We'll skip the tests for now and continue with the Pass 1 implementation.
+Our next step is literal pool allocation: implementing how LTORG and END assign memory addresses to pending literals and add them to the intermediate records.
+
+You:
+ok
+
+ChatGPT:
+Let's do it one small step at a time.
+Next: LTORG and END literal allocation.
+First, we'll inspect how pass1.py currently handles LTORG and END. We won't change anything yet. We need to make sure we understand the existing flow before adding the allocation logic.
+
+You:
+ok
+
+ChatGPT:
+Open src/pass1.py and send me these two sections:
+
+The END directive handling.
+The section where other directives are handled (especially if LTORG appears there).
+
+We'll inspect them first, then implement literal allocation without disturbing the rest of Pass 1.
+
+You:
+break
+
+ChatGPT:
+Of course bro 😂 Take a break. We'll pick up right here next time: LTORG and END literal allocation in Pass 1.
+No changes needed for now. Enjoy your break!
+
+You:
+ok my ai usage is back tell me what to say
+
+ChatGPT:
+Paste this into Antigravity:
+Let's continue my SIC/XE assembler project.
+We are currently working on Pass 1 literal pool allocation.
+Before making any changes:
+
+Inspect src/pass1.py, especially the handling of the END directive and any existing handling of LTORG.
+Explain how the current code handles these directives.
+Identify exactly what needs to be added to allocate pending literals.
+
+Implementation requirements:
+
+LTORG allocates all pending literals at the current LOCCTR.
+END allocates any remaining pending literals.
+Assign each literal its address using the existing LITTAB.
+Add a corresponding literal IntermediateRecord for each allocated literal.
+Advance LOCCTR by each literal's length.
+Preserve literal insertion order.
+Prevent already allocated literals from being allocated again.
+Respect the SIC/XE maximum address limit.
+Include allocated literal storage in the final program length.
+
+Important rules:
+
+Do not modify unrelated files.
+Do not rewrite existing code unnecessarily.
+Do not create excessive tests.
+Explain the proposed changes before implementing them.
+Work incrementally, one small step at a time.
+Do not commit or push anything.
+
+I want to understand the implementation, not just receive generated code.
+When Antigravity responds, bring its inspection report here. We'll review it before allowing any code changes.
+
+You:
+1. Inspection of Existing Code (src/pass1.py)
+
+END Handling: Previously, when the parser encountered END:   
+python
+if line.is_directive and line.base_mnemonic == "END":
+    ended = True
+    intermediate_records.append(
+        IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+)
+continue
+It marked ended = True, appended an IntermediateRecord for the END statement, and skipped further processing with continue. It did not inspect LITTAB or assign memory addresses to any pending literals.
+
+LTORG Handling: LTORG had no dedicated handling in src/pass1.py. Because line.is_directive is True, it bypassed instruction processing (if line.is_instruction:) and bypassed the unknown-operation check (elif not line.is_directive:), falling through silently without creating intermediate records or allocating literal pools.
+
+
+
+2. Explanation of Current Code Behavior
+
+END: Ended source parsing and established the boundary for ordinary statements. However, any literals registered during Pass 1 remained unallocated (entry.address is None). Consequently, the preliminary program length calculation (locctr - start_address) omitted literal storage entirely.
+LTORG: Had no handler, so literal pools defined at intermediate positions were ignored.
+
+
+3. What Was Added to Allocate Pending Literals
+To support literal pool allocation at both LTORG and END, an allocation procedure _allocate_literals(line_num) was integrated into src/pass1.py:
+
+Query Pending Literals in Insertion Order: Calls littab.get_pending(), which retrieves all literal entries whose address is None in the order they were first encountered.
+Address Overflow Guard: Checks whether locctr + entry.length > MAX_LOCCTR (0x100000). If memory bounds would be exceeded, reports an address overflow error and stops further allocation.
+Address Assignment & Deduplication: Calls littab.assign_address(entry.name, locctr). Once assigned, entry.address is no longer None, preventing the literal from ever being reallocated at subsequent LTORG or END directives.
+Intermediate Record Emission: Appends an IntermediateRecord(line_num=line_num, locctr=locctr, literal_entry=entry) for each literal in the pool (with is_literal == True).
+LOCCTR Advancement & Program Length: Advances locctr += entry.length. The final program length (locctr - start_address) automatically reflects all allocated literals.
+
+
+Implementation in src/pass1.py
+Allocation Helper (src/pass1.py#L123-L137)
+python
+def _allocate_literals(line_num: int) -> None:
+nonlocal locctr
+for entry in littab.get_pending():
+if locctr + entry.length > MAX_LOCCTR:
+                errors.append(
+f"Address overflow on line {line_num}: "
+f"Literal '{entry.name}' of size {entry.length} at 0x{locctr:05X} "
+f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+)
+break
+            littab.assign_address(entry.name, locctr)
+            intermediate_records.append(
+                IntermediateRecord(line_num=line_num, locctr=locctr, literal_entry=entry)
+)
+            locctr += entry.length
+END Handler (src/pass1.py#L213-L224)
+python
+# 3. Handle END directive
+if line.is_directive and line.base_mnemonic == "END":
+            ended = True
+            intermediate_records.append(
+                IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+)
+# Allocate any remaining pending literals at END
+            _allocate_literals(line.line_num)
+continue
+LTORG Handler (src/pass1.py#L226-L239)
+python
+# 4. Handle LTORG directive
+if line.is_directive and line.base_mnemonic == "LTORG":
+            intermediate_records.append(
+                IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+)
+if line.label:
+try:
+                    symtab.insert(line.label, locctr, line.line_num)
+except DuplicateSymbolError as e:
+                    errors.append(str(e))
+# Allocate all pending literals at LTORG
+            _allocate_literals(line.line_num)
+continue
+
+Verification Results
+
+Syntax Check: python -m py_compile src/pass1.py passed with exit code 0.
+Regression Test Suite: All 29 assertions in test/test_pass1.py passed with 0 failures.
+Literal Pool Allocation Tests:      
+LTORG allocates pending literals (=C'EOF' at 0x1006, =X'05' at 0x1009).
+Re-referencing an already allocated literal (=C'EOF') does not reallocate it.
+New literals after LTORG (=X'F1F2') are allocated at END (0x1010).
+Program length includes all literal storage (18 bytes total).
+Address overflow checks at memory boundary (0xFFFFF) correctly flag errors and halt allocation.
+
+ChatGPT:
+Nice! This is an important milestone. Antigravity has implemented the missing literal pool allocation for both LTORG and END.
+My review of the approach
+The logic is sound:
+
+littab.get_pending() retrieves literals that haven't received addresses.
+Each literal gets the current LOCCTR as its address.
+A literal intermediate record is created.
+LOCCTR advances by the literal's length.
+Already allocated literals are skipped automatically.
+The final program length includes allocated literal storage.
+
+The address boundary check is also correct: 0x100000 is a valid final LOCCTR because the last available byte is 0xFFFFF.
+One thing before we proceed
+I want to verify the actual implementation rather than rely only on Antigravity's report.
+Ask Antigravity:
+Show me the complete current implementations of:
+
+_allocate_literals()
+The END handler.
+The LTORG handler.
+
+Do not modify anything. I only want to review the code for correctness and edge cases.
+Once you share those sections, we'll review them together. We won't move to the next feature until we're satisfied with this one.
+
+You:
+what should the commit for the PASTR PART BELIKE
+
+ChatGPT:
+For this part, a suitable commit subject would describe the feature:
+Implement LTORG and END literal pool allocation
+It captures the main change: allocating pending literals at LTORG and END.
+You can use that as a reference when writing your own commit message.
+
+You:
+Here are the complete current implementations from src/pass1.py:
+
+1. _allocate_literals() (src/pass1.py#L123-L137)
+python
+def _allocate_literals(line_num: int) -> None:
+nonlocal locctr
+for entry in littab.get_pending():
+if locctr + entry.length > MAX_LOCCTR:
+                errors.append(
+f"Address overflow on line {line_num}: "
+f"Literal '{entry.name}' of size {entry.length} at 0x{locctr:05X} "
+f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+)
+break
+            littab.assign_address(entry.name, locctr)
+            intermediate_records.append(
+                IntermediateRecord(line_num=line_num, locctr=locctr, literal_entry=entry)
+)
+            locctr += entry.length
+
+2. The END Handler (src/pass1.py#L211-L219)
+python
+# 3. Handle END directive
+if line.is_directive and line.base_mnemonic == "END":
+            ended = True
+            intermediate_records.append(
+                IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+)
+# Allocate any remaining pending literals at END
+            _allocate_literals(line.line_num)
+continue
+
+3. The LTORG Handler (src/pass1.py#L221-L234)
+python
+# 4. Handle LTORG directive
+if line.is_directive and line.base_mnemonic == "LTORG":
+            intermediate_records.append(
+                IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+)
+if line.label:
+try:
+                    symtab.insert(line.label, locctr, line.line_num)
+except DuplicateSymbolError as e:
+                    errors.append(str(e))
+# Allocate all pending literals at LTORG
+            _allocate_literals(line.line_num)
+continue
+
+ChatGPT:
+The implementation looks good overall. Let's review each part.
+1. _allocate_literals() — Correct
+
+Retrieves only unallocated literals.
+Preserves insertion order.
+Assigns the current LOCCTR to each literal.
+Creates an intermediate record for each literal.
+Advances LOCCTR by the literal's length.
+Stops allocation if the address limit would be exceeded.
+
+The overflow condition is correct:
+if locctr + entry.length > MAX_LOCCTR:
+
+It allows a literal to occupy the final available byte at 0xFFFFF.
+2. END handler — Correct
+The order is important:
+
+Append the END intermediate record.
+Allocate remaining literals.
+Continue processing.
+
+This means the END record retains the LOCCTR before literal allocation, which is what we want.
+3. LTORG handler — Mostly correct
+It:
+
+Records LTORG at the current LOCCTR.
+Inserts its label into SYMTAB, if present.
+Allocates pending literals immediately afterward.
+
+That ordering makes sense.
+One thing I'd like to verify
+The LTORG handler currently doesn't check line.is_valid before allocating literals.
+We should check whether the parser rejects invalid LTORG operands. Otherwise, something like LTORG INVALID might still allocate the literal pool despite being an invalid statement.
+Ask Antigravity:
+Inspect how LTORG is validated in src/parser.py.
+
+Does the parser reject operands on LTORG?
+Does it set ParsedLine.is_valid to False when LTORG has an invalid operand?
+Does Pass 1 currently check line.is_valid before processing LTORG?
+
+Do not modify any files. Just report your findings.
+Everything else looks reasonable. Let's verify this small edge case before considering literal pool allocation complete.
+
+You:
+how many percent of the code are done
+
+ChatGPT:
+I'd estimate we're around 55–60% complete with the actual assembler code.
+Here's my breakdown:
+
+
+
+Component
+Status
+
+
+
+OPTAB (instruction table)
+Done
+
+
+Register table
+Done
+
+
+Directives table
+Done
+
+
+Parser and validation
+Done
+
+
+SYMTAB
+Done
+
+
+LITTAB
+Done
+
+
+Pass 1
+Nearly complete
+
+
+Pass 2
+Not started
+
+
+Object code generation
+Not started
+
+
+Main CLI integration
+Not started
+
+
+What's left?
+
+Finish Pass 1, including LTORG/END edge cases.
+Implement Pass 2: instruction encoding, addressing modes, symbol and literal resolution.
+Generate object code and H/T/M/E records.
+Connect everything through main.py.
+Run the required sample programs and finish documentation.
+
+My estimate:
+
+Foundation: largely complete.
+Assembler implementation: roughly 55–60%.
+Entire university submission, including testing and documentation: less than that.
+
+The biggest remaining challenge is Pass 2. That's where most of the complicated encoding logic lives.
+But we're past the foundation-building stage now!
+
+You:
+1. Does the parser reject operands on LTORG?
+Yes. In src/parser.py#L529-L530:
+python
+if base_mnemonic in ("NOBASE", "LTORG") and operand is not None:
+    errors.append(f"Directive '{base_mnemonic}' does not accept an operand, but found '{operand}'.")
+If an operand is present on an LTORG statement (e.g. LTORG 100 or LTORG FOO), the parser flags it as an error.
+
+2. Does it set ParsedLine.is_valid to False when LTORG has an invalid operand?
+Yes. In src/parser.py#L62-L65:
+python
+@property
+def is_valid(self) -> bool:
+"""Returns True if the line parsed without any syntax or semantic errors."""
+return len(self.errors) == 0
+Because the unexpected operand error is appended to self.errors, len(self.errors) becomes greater than 0, making line.is_valid evaluate to False.
+
+3. Does Pass 1 currently check line.is_valid before processing LTORG?
+No. In src/pass1.py#L221-L234:
+python
+# 4. Handle LTORG directive
+if line.is_directive and line.base_mnemonic == "LTORG":
+    intermediate_records.append(
+        IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+)
+if line.label:
+try:
+            symtab.insert(line.label, locctr, line.line_num)
+except DuplicateSymbolError as e:
+            errors.append(str(e))
+# Allocate all pending literals at LTORG
+    _allocate_literals(line.line_num)
+continue
+Although Pass 1 carries forward line.errors into errors at line 145, the LTORG handler does not check if line.is_valid:. As a result, an invalid LTORG statement (such as one with an unexpected operand or an invalid label) still proceeds to insert its label into SYMTAB and trigger literal allocation.
+
+ChatGPT:
+Good catch. We found a genuine Pass 1 bug.
+Currently, an invalid LTORG can still:
+
+Insert its label into SYMTAB.
+Allocate pending literals.
+Change LOCCTR.
+
+That is undesirable because an invalid statement should not cause those side effects.
+The fix
+We should keep recording the LTORG statement in the intermediate records, but only insert its label and allocate literals if line.is_valid is True.
+The intended structure is:
+if line.is_directive and line.base_mnemonic == "LTORG":
+    intermediate_records.append(
+        IntermediateRecord(
+            line_num=line.line_num,
+            locctr=locctr,
+            parsed_line=line
+        )
+    )
+
+    if line.is_valid:
+        if line.label:
+            try:
+                symtab.insert(line.label, locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        _allocate_literals(line.line_num)
+
+    continue
+
+What to tell Antigravity
+Fix the LTORG validation issue in src/pass1.py only.
+In the LTORG handler:
+
+Always append the LTORG intermediate record.
+Only insert its label into SYMTAB if line.is_valid is True.
+Only call _allocate_literals() if line.is_valid is True.
+Preserve the existing behavior for valid LTORG statements.
+Do not modify unrelated code or files.
+
+Afterward, explain the change and run the syntax check. Do not commit or push.
+This is a small but important correctness fix. After reviewing it, we can consider LTORG allocation complete.
+
+You:
+done but keep in mind i dont have much time left i have to finish it in a couple of hours
+
+ChatGPT:
+Got it. We'll switch to deadline mode.
+Since you only have a couple of hours, we need to prioritize finishing a working assembler over perfecting every small edge case.
+Revised priority plan
+
+
+
+Priority
+Task
+Goal
+
+
+
+1
+Finish Pass 1
+Complete LOCCTR, SYMTAB, LITTAB, LTORG, END
+
+
+2
+Pass 2
+Instruction encoding, Formats 1–4, addressing
+
+
+3
+Object program
+Generate H, T, M, E records
+
+
+4
+Main integration
+Make the assembler run from the terminal
+
+
+5
+Final verification
+Run the 3 required sample programs
+
+
+6
+Submission
+README and screenshots
+
+
+How we'll work from now on
+
+No unnecessary tests or refactoring.
+No spending 30 minutes on minor edge cases.
+Only implement requirements from your project PDF.
+Ask Antigravity to inspect before changing code.
+Work in small, controlled steps.
+I'll explain only what you need to understand each change.
+
+One important thing: We should avoid spending too much time on Pass 1 now. Once its essential requirements are satisfied, move directly to Pass 2.
+First question
+Have you already created any Pass 2 code, or is src/main.py still empty and Pass 2 completely unimplemented?
+
+You:
+still no pass two i just did the chamge u asked whats next
+
+ChatGPT:
+Then we need to move quickly. The next step is to finish Pass 1's remaining required directives, then start Pass 2 immediately.
+Step 1 — Inspect Pass 1 completeness
+Send this to Antigravity:
+We have limited time (a couple of hours) to finish the SIC/XE assembler. I want to prioritize required functionality over optional improvements.
+Inspect the current src/pass1.py, src/parser.py, src/littab.py, and src/symtab.py against the project requirements.
+Report a concise checklist showing whether Pass 1 correctly supports:
+
+START and default starting address.
+LOCCTR updates for Formats 1, 2, 3, and 4.
+BYTE and WORD storage allocation and validation.
+RESB and RESW storage allocation.
+SYMTAB label insertion and duplicate detection.
+Literal registration and deduplication.
+LTORG literal allocation.
+END literal allocation.
+BASE and NOBASE handling if required in Pass 1.
+Program length calculation.
+Address overflow handling.
+
+For each item, mark COMPLETE, MISSING, or BROKEN and briefly explain.
+Do not modify any files. Do not create tests. We need this inspection to decide whether to start Pass 2.
+Step 2 — Then Pass 2
+Once you send me its report, we'll decide what genuinely needs fixing.
+I don't want us spending another hour polishing Pass 1 while Pass 2 is still completely missing. Pass 2 is now our main priority.
+
+You:
+SIC/XE Assembler Pass 1 Status Checklist
+Based on the inspection of src/pass1.py, src/parser.py, src/littab.py, and src/symtab.py:
+
+
+
+#
+Feature
+Status
+Details
+
+
+
+1
+START & Default Start Address
+COMPLETE
+Sets initial LOCCTR from hex operand; validates range (0 to 0xFFFFF). Defaults starting address to 0 when START is absent or malformed (does not insert invalid label).
+
+
+2
+LOCCTR Updates (Formats 1, 2, 3, 4)
+COMPLETE
+Sizes instructions correctly: Format 1 (1 byte), Format 2 (2 bytes), Format 3 (3 bytes) from OPTAB, and Format 4 (4 bytes) when line.is_extended is True. Advances LOCCTR on valid lines only.
+
+
+3
+BYTE & WORD Allocation & Validation
+COMPLETE
+BYTE C'...' allocated as 1 byte per character with strict ASCII checks; BYTE X'...' validated for even hex digits and allocated as half-length. WORD allocates 3 bytes, validates decimal integers, and enforces range (-8,388,608 to 8,388,607).
+
+
+4
+RESB & RESW Storage Allocation
+COMPLETE
+RESB count allocates N bytes; RESW count allocates 3N bytes. Validates non-negative decimal integers (\ge 0). Malformed counts halt allocation.
+
+
+5
+SYMTAB Label Insertion & Duplicate Detection
+COMPLETE
+Labels for instructions and storage directives inserted at their initial LOCCTR. Duplicate labels caught via DuplicateSymbolError and recorded in errors. Invalid lines skip insertion.
+
+
+6
+Literal Registration & Deduplication
+COMPLETE
+When line.is_literal is True on valid instructions, calls littab.add(line.operand). Identical literal spellings are deduplicated to a single LiteralEntry. LOCCTR correctly advances by instruction size, not literal size.
+
+
+7
+LTORG Literal Allocation
+COMPLETE
+Appends IntermediateRecord for LTORG. When valid, retrieves all pending literals via littab.get_pending(), assigns each its address, emits literal intermediate records, and advances LOCCTR.
+
+
+8
+END Literal Allocation
+COMPLETE
+Appends IntermediateRecord for END and flushes any remaining unallocated pending literals into the stream, advancing LOCCTR. Already allocated literals are not reallocated.
+
+
+9
+BASE & NOBASE Handling
+MISSING
+BASE and NOBASE are recognized by parser.py, but src/pass1.py has no handler for them. They fall through silently and are not added to intermediate_records. Pass 2 will need them in the intermediate stream to track Base-relative addressing.
+
+
+10
+Program Length Calculation
+COMPLETE
+Evaluated as locctr - start_address after processing END and final literal pool allocation, correctly encompassing all code, data, and literal allocations.
+
+
+11
+Address Overflow Handling
+COMPLETE
+Verified against MAX_LOCCTR (0x100000) across all allocations (instructions, data directives, and literals). Halts increment and reports clear error if address space (2^{20} bytes) is exceeded.
+
+
+
+Summary Recommendation
+Pass 1 is 10 ready out of 11 items. The only missing piece is adding a simple passthrough handler for BASE and NOBASE in src/pass1.py (size 0, no LOCCTR change, but emitting an IntermediateRecord so Pass 2 can see them). Once that 5-line addition is in place, Pass 1 is 100% complete and Pass 2 can begin immediately.
+
+ChatGPT:
+Excellent. We're very close to finishing Pass 1. The missing BASE/NOBASE handling is small, so let's finish it now.
+Step 1 — Add BASE and NOBASE passthrough
+Send this to Antigravity:
+Implement BASE and NOBASE handling in src/pass1.py only.
+Requirements:
+
+Recognize BASE and NOBASE directives.
+Append an IntermediateRecord for each directive.
+Preserve the original ParsedLine so Pass 2 can access its operand.
+Do not change LOCCTR.
+Do not insert labels into SYMTAB for these directives.
+Only process valid directives; preserve parser errors.
+Do not modify unrelated code or files.
+
+After implementation, explain the changes and run:
+python -m py_compile src/pass1.py
+Do not commit or push.
+Step 2 — Start Pass 2 immediately afterward
+Our next major task will be creating src/pass2.py.
+We'll implement it in this order:
+
+Resolve symbols and literals.
+Encode Formats 1 and 2.
+Encode Formats 3 and 4, including addressing modes.
+Generate H, T, M, and E object records.
+Integrate both passes through main.py.
+
+Time-saving decision: No more broad inspections or unnecessary test suites. We'll focus on getting the required assembler working end to end.
+
+You:
+Changes Made to src/pass1.py
+Added a dedicated handler for the BASE and NOBASE directives:
+python
+# 5. Handle Base Register Control Directives: BASE, NOBASE
+if line.is_directive and line.base_mnemonic in ("BASE", "NOBASE"):
+            intermediate_records.append(
+                IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+)
+continue
+Explanation
+
+Directive Recognition: Explicitly checks line.is_directive and line.base_mnemonic in ("BASE", "NOBASE").
+Intermediate Record Emission: Appends an IntermediateRecord recording line.line_num, the current locctr, and the original parsed_line. Pass 2 can now access record.parsed_line.operand for BASE to know which symbol or value to bind to Register B, and recognize NOBASE to disable Base-relative addressing.
+No LOCCTR Advancement: Memory allocation size is 0 bytes, so locctr remains unchanged.
+No SYMTAB Insertion: Neither BASE nor NOBASE inserts labels into SYMTAB.
+Preserve Parser Errors: Any parser errors (e.g. BASE missing an operand or NOBASE provided with an unexpected operand) were already recorded via errors.extend(line.errors) at the loop head and remain intact.
+No Unrelated Modifications: Only src/pass1.py was modified.
+
+
+Syntax Check & Validation
+
+Syntax Check: python -m py_compile src/pass1.py passed with exit code 0.
+Pass 1 Test Suite: All 29 assertions in test/test_pass1.py passed with 0 failures.
+BASE / NOBASE Check: Verified that:      
+Both directives appear in intermediate_records at their proper locctr.
+Labels on BASE/NOBASE are not inserted into SYMTAB.
+Malformed directives (e.g. BASE with missing operand) correctly report errors.
+
+ChatGPT:
+Perfect. Pass 1 is now complete according to our current checklist. Ready for Pass 2
+We now move to the biggest remaining part of the project.
+Next: Create src/pass2.py
+Before writing code, let's have Antigravity inspect the existing interfaces so Pass 2 uses your actual data structures rather than inventing new ones.
+Send this:
+We are starting Pass 2 of the SIC/XE assembler. Pass 1 is complete.
+I have limited time, so we need to implement Pass 2 efficiently without unnecessary refactoring.
+Before coding, inspect these existing files:
+
+src/pass1.py
+src/parser.py
+src/optable.py
+src/regsetertable.py
+src/symtab.py
+src/littab.py
+src/directives.py
+
+Report:
+
+The exact structure and fields of Pass1Result.
+How IntermediateRecord represents normal statements and generated literal records.
+How to retrieve instruction opcodes and formats from OPTAB.
+How to retrieve symbol addresses from SYMTAB.
+How to retrieve literal addresses and lengths from LITTAB.
+How ParsedLine represents addressing modes, indexing, and Format 4.
+Any existing helper functions that Pass 2 can reuse.
+
+Do not modify any files yet. Keep the report concise and focused on what is needed to implement Pass 2.
+Bring me its report. We'll use it to build Pass 2 without wasting time redesigning things you already implemented.
+
+You:
+Pass 2 Readiness & Codebase Inspection Report
+1. Structure and Fields of Pass1Result
+Defined in src/pass1.py#L82-L99:
+python
+@dataclass
+class Pass1Result:
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+return len(self.errors) == 0
+
+2. How IntermediateRecord Represents Statements and Literals
+Defined in src/pass1.py#L42-L80:
+
+Fields:      
+line_num: int: Source line number where the statement or pool directive (LTORG/END) occurred.
+locctr: int: Memory address assigned to the line or literal.
+parsed_line: Optional[ParsedLine] = None
+literal_entry: Optional[LiteralEntry] = None
+is_literal: bool property (True when literal_entry is not None).
+get_hex_locctr(width=5) -> str: Returns uppercase hex address.
+
+
+Normal statements: is_literal is False; parsed_line contains the parsed source statement; literal_entry is None.
+Generated literal records: is_literal is True; literal_entry contains the LiteralEntry from LITTAB; parsed_line is None.
+
+
+3. How to Retrieve Instruction Opcodes and Formats from OPTAB
+From src/optable.py:
+
+Lookup key: mnemonic = line.base_mnemonic.upper()
+Entry dictionary: info = OPTAB[mnemonic]      
+Opcode: info["opcode"] (hex string, e.g. "00" for LDA, "18" for ADD, "C4" for FIX). Convert to integer with int(info["opcode"], 16).
+Base format size: info["size"] (1 for Format 1, 2 for Format 2, 3 for Format 3/4).
+Format 4 override: If line.is_extended is True, format size is 4 bytes.
+Expected operand schema: info["operand"] ("m" for memory, "r" or "r,r" for registers, "n" for number, None for no operand).
+
+
+
+
+4. How to Retrieve Symbol Addresses from SYMTAB
+From src/symtab.py#L120-L155:
+
+Address lookup: symtab.lookup(symbol_name) -> Optional[int]      
+Case-insensitive. Returns integer memory address if found, or None if undefined.
+
+
+Full entry lookup: symtab.get_entry(symbol_name) -> Optional[SymbolEntry]      
+Yields .name, .address (int), .line_num, and .get_hex_address().
+
+
+Existence test: symtab.exists(symbol_name) -> bool or symbol_name in symtab.
+
+
+5. How to Retrieve Literal Addresses and Lengths from LITTAB
+From src/littab.py#L31-L65 and src/littab.py#L211-L222:
+
+Lookup by literal spelling: entry = littab.get(literal_name) -> Optional[LiteralEntry]      
+literal_name must include the leading = (e.g. "=C'EOF'" or "=X'05'").
+
+
+Assigned memory address: entry.address -> Optional[int]      
+Populated during Pass 1 allocation.
+
+
+Byte length: entry.length -> int
+Existence check: literal_name in littab.
+
+
+6. How ParsedLine Represents Addressing Modes, Indexing, and Format 4
+From src/parser.py#L34-L85 and src/parser.py#L145-L197:
+
+Format 4 flag: line.is_extended: bool (True when prefixed with +).
+Addressing modes (line.addressing_mode: str):      
+'IMMEDIATE': Operand starts with # (n=0, i=1).
+'INDIRECT': Operand starts with @ (n=1, i=0).
+'INDEXED': Indexed addressing with Register X (line.has_index == True, x=1).
+'SIMPLE': Standard symbol, value, or literal addressing (n=1, i=1).
+'NONE': No operand (e.g. RSUB, Format 1).
+
+
+Indexed flag: line.has_index: bool (True if ,X or , X was present).
+Literal operand: line.is_literal: bool (True if operand begins with =).
+Base mnemonic: line.base_mnemonic: str (e.g. 'LDA' for both LDA and +LDA).
+Normalized operand: line.operand: Optional[str] (e.g. "#1000", "@RETADR", "BUFFER,X", "=C'EOF'").
+
+
+7. Existing Helper Tables and Functions Pass 2 Can Reuse
+
+Register Table (REGTAB) in src/regsetertable.py:      
+Maps register names to 4-bit integer strings: 'A' -> '0', 'X' -> '1', 'L' -> '2', 'B' -> '3', 'S' -> '4', 'T' -> '5', 'F' -> '6', 'PC' -> '8', 'SW' -> '9'.
+
+
+Directive Lookup in src/directives.py:      
+is_directive(mnemonic: str) -> bool
+get_directive_info(mnemonic: str) -> Optional[dict]
+
+
+Hex Formatting:      
+IntermediateRecord.get_hex_locctr(width=5) or f"{val:0{width}X}".
+
+
+Symbol & Literal Lookups:      
+symtab.lookup(name) and littab.get(name).
+
+ChatGPT:
+Good. We have enough information to start coding Pass 2. No need for another inspection.
+Since time is tight, we'll build it in three implementation stages, rather than trying to do everything at once.
+Pass 2 implementation plan
+
+
+
+Stage
+What we'll implement
+
+
+
+1
+Format 1 and Format 2 instruction encoding
+
+
+2
+Format 3 and Format 4 encoding, including addressing modes
+
+
+3
+BYTE, WORD, literals, BASE/NOBASE and H/T/M/E records
+
+
+After that, we'll connect Pass 1 and Pass 2 through main.py.
+First task: Pass 2 foundation + Format 1 and 2
+Give Antigravity this prompt:
+Start implementing Pass 2 in a new file: src/pass2.py.
+We have limited time, so implement this incrementally.
+Stage 1 requirements:
+
+Create a Pass2Result dataclass to hold generated object code and errors.
+Create the Pass 2 processing function that accepts a Pass1Result.
+Iterate through Pass1Result.intermediate_records.
+Skip comments, blank lines, and directives that don't generate object code.
+Implement Format 1 instruction encoding:
+Output the instruction opcode as one byte.
+
+
+Implement Format 2 instruction encoding:
+Use REGTAB for register numbers.
+Support the operand schemas already defined in OPTAB.
+Encode register fields correctly into the second byte.
+Handle instructions with one register, two registers, and numeric operands according to their existing schemas.
+
+
+Preserve source line numbers and LOCCTR information in the generated results.
+Report invalid or unsupported instructions through the errors list.
+
+Important constraints:
+
+Reuse the existing OPTAB, REGTAB, Pass1Result, and IntermediateRecord.
+Do not modify existing files.
+Do not implement Format 3 or 4 yet.
+Do not generate H/T/M/E records yet.
+Do not create excessive tests.
+Explain the encoding logic and list the files changed.
+Run a syntax check.
+
+Do not commit or push.
+Why start with Formats 1 and 2?
+They're relatively straightforward and let us establish the Pass 2 structure before tackling the complicated addressing and displacement calculations in Formats 3 and 4.
+Send me Antigravity's implementation report when it finishes. We'll review it and move directly to Format 3 and 4.
+
+You:
+Stage 1 of Pass 2 has been implemented in a new file: src/pass2.py.
+
+Implementation Details in src/pass2.py
+1. Data Structures: Pass2Record and Pass2Result
+
+Pass2Record: Stores the source line number, memory address (locctr), generated uppercase hex object code, and a reference back to the originating IntermediateRecord.
+Pass2Result:      
+records: List[Pass2Record]
+errors: List[str]
+pass1_result: Optional[Pass1Result]
+is_success: bool property (len(self.errors) == 0).
+object_codes: List[str] property returning the sequence of generated hex codes.
+
+
+
+2. Processing Flow: run_pass2(pass1_result: Pass1Result)
+
+Iterates through pass1_result.intermediate_records.
+Skips comments, empty lines, and non-generating directives (START, END, LTORG, BASE, NOBASE, RESB, RESW).
+Validates instructions against OPTAB and filters invalid instructions into errors.
+
+3. Encoding Logic
+
+Format 1 (1 byte / 2 hex digits):
+Formed directly from the 8-bit instruction opcode from OPTAB.
+Example: FIX (opcode "C4") \rightarrow "C4", HIO (opcode "F4") \rightarrow "F4".
+
+
+Format 2 (2 bytes / 4 hex digits):
+Byte 1: 8-bit opcode from OPTAB.
+Byte 2: Encoded according to the schema defined in OPTAB:      
+"r" (Single register): opcode + REGTAB[r1] + "0"      
+Example: CLEAR X \rightarrow opcode B4, X is register 1 \rightarrow "B410".
+Example: TIXR T \rightarrow opcode B8, T is register 5 \rightarrow "B850".
+
+
+"r,r" (Two registers): opcode + REGTAB[r1] + REGTAB[r2]      
+Example: COMPR A,S \rightarrow opcode A0, A is 0, S is 4 \rightarrow "A004".
+
+
+"r,n" (Register and shift count 1 \le n \le 16): opcode + REGTAB[r1] + hex(n - 1)      
+Encodes count as n - 1 (4-bit value 0 to F).
+Example: SHIFTL A,2 \rightarrow opcode A4, A is 0, (2 - 1) = 1 \rightarrow "A401".
+Example: SHIFTR B,16 \rightarrow opcode A8, B is 3, (16 - 1) = 15 = \text{"F"} \rightarrow "A83F".
+
+
+"n" (Numeric operand 0 \le n \le 15): opcode + hex(n) + "0"      
+Example: SVC 3 \rightarrow opcode B0, code 3 \rightarrow "B030".
+
+
+
+
+
+
+
+
+Files Changed / Created
+
+Created: src/pass2.py
+Modified: None (all existing files remained untouched).
+
+
+Syntax Check & Verification
+
+python -m py_compile src/pass2.py completed with exit code 0.
+Developmental test verified correct object code generation and address preservation across all Format 1 and Format 2 instructions (FIX \rightarrow C4, FLOAT \rightarrow C0, HIO \rightarrow F4, CLEAR X \rightarrow B410, COMPR A,S \rightarrow A004, TIXR T \rightarrow B850, SHIFTL A,2 \rightarrow A401, SHIFTR B,16 \rightarrow A83F, SVC 3 \rightarrow B030).
+Existing Pass 1 regression suite (test/test_pass1.py) passed all 29 assertions.
+
+ChatGPT:
+Excellent! Stage 1 is complete. We now have a working foundation for object-code generation.
+The Format 2 encoding examples are correct, including the important n - 1 rule for SHIFTL and SHIFTR.
+Stage 1 complete
+Stage 2 — Format 3 and Format 4
+This is the most important encoding stage. We need to implement:
+
+Simple addressing: LDA ALPHA
+Immediate addressing: LDA #100
+Indirect addressing: LDA @ALPHA
+Indexed addressing: LDA TABLE,X
+PC-relative addressing.
+Base-relative addressing using BASE and NOBASE.
+Extended Format 4 using the 20-bit address field.
+Literal address resolution through LITTAB.
+
+Send this to Antigravity
+Continue implementing Pass 2 in src/pass2.py. Stage 1 (Format 1 and Format 2) is complete.
+Implement Stage 2: Format 3 and Format 4 instruction encoding.
+Requirements:
+
+Implement the SIC/XE instruction encoding using the existing OPTAB and ParsedLine fields.
+
+Correctly encode the n, i, x, b, p, and e flags:
+
+Simple addressing.
+Immediate addressing.
+Indirect addressing.
+Indexed addressing.
+Format 4 extended addressing.
+
+
+Format 3:
+
+Use PC-relative addressing when the target displacement fits the signed 12-bit range (-2048 to 2047).
+Otherwise use BASE-relative addressing when BASE is active and the displacement fits 0 to 4095.
+Support numeric immediate constants directly in the 12-bit field.
+Report an error if no valid addressing method is available.
+
+
+Format 4:
+
+Encode the 20-bit target address.
+Set e=1 and p=b=0.
+Validate that the target fits the supported address range.
+
+
+Resolve operands through:
+
+SYMTAB for symbols.
+LITTAB for literals.
+Numeric parsing for immediate constants.
+
+
+Handle BASE and NOBASE records while iterating through intermediate records:
+
+BASE activates base-relative addressing using its operand.
+NOBASE disables it.
+
+
+Handle RSUB correctly as a no-operand instruction.
+
+
+Important:
+
+Preserve the existing Format 1 and Format 2 implementations.
+Reuse existing data structures.
+Do not modify other files.
+Do not generate H/T/M/E records yet.
+Do not refactor unrelated code.
+Report the encoding logic and any limitations.
+Run a syntax check and focused verification for Formats 3 and 4.
+
+Do not commit or push.
+One important point: Don't let Antigravity spend time building another huge test suite. We need focused verification, then Stage 3.
+When it finishes, send me its report.
+
+You:
+what should be the commit for what i sent u
+
+ChatGPT:
+Implement Pass 2 Format 1 and Format 2 instruction encoding
+
+You:
+Encoding Logic & Architecture
+1. Flag Bits Formulation (n, i, x, b, p, e)
+
+n and i flags (Addressing Mode):      
+Simple / standard addressing: n=1, i=1 (first_byte = (opcode & 0xFC) | 0x03).
+Immediate addressing (#): n=0, i=1 (first_byte = (opcode & 0xFC) | 0x01).
+Indirect addressing (@): n=1, i=0 (first_byte = (opcode & 0xFC) | 0x02).
+RSUB: Encoded with n=1, i=1, x=b=p=e=0, \text{disp}=0 \rightarrow "4F0000".
+
+
+x flag (Indexing):      
+x=1 when line.has_index is True (from ,X), otherwise x=0.
+Enforces that indexing cannot be combined with immediate or indirect addressing.
+
+
+e flag (Format):      
+e=0 for Format 3 (24 bits / 6 hex digits).
+e=1 for Format 4 (32 bits / 8 hex digits, prefixed with +).
+
+
+
+2. Operand Resolution
+
+Literals (line.is_literal): Looks up line.operand in LITTAB and retrieves its allocated memory address.
+Numeric Immediate Constants:      
+When #constant is a decimal integer (e.g. #3 or #-10), it is parsed directly as a numeric value.
+In Format 3, direct addressing (b=0, p=0) is used with the value placed directly in the 12-bit field.
+
+
+Symbolic Operands:      
+Strips any prefix (#, @) and suffix (,X).
+Resolves target addresses using symtab.lookup(clean_symbol). Undefined symbols are flagged in errors.
+
+
+
+3. Format 3 Displacement Calculation
+
+PC-Relative:      
+\text{PC} = \text{LOCCTR} + 3.
+\text{disp} = \text{target} - \text{PC}.
+Range: -2048 \le \text{disp} \le 2047 (signed 12-bit).
+If it fits: sets p=1, b=0 and \text{disp} = \text{disp} \ \& \ 0\text{xFFF}.
+
+
+Base-Relative:      
+Attempted if PC-relative does not fit and BASE is active (base_address is not None).
+\text{disp} = \text{target} - \text{base\_address}.
+Range: 0 \le \text{disp} \le 4095 (unsigned 12-bit).
+If it fits: sets b=1, p=0 and \text{disp} = \text{disp} \ \& \ 0\text{xFFF}.
+
+
+Out of Range: Reports an error if neither PC-relative nor Base-relative addressing is possible.
+
+4. Format 4 (Extended Addressing)
+
+Sets e=1, b=0, p=0.
+Embeds the 20-bit target address (\text{addr} \ \& \ 0\text{xFFFFF}) in the low 20 bits.
+Validates that the address fits within 0x00000 to 0xFFFFF.
+
+5. Base Register Tracking
+
+Iterating through intermediate records:      
+When encountering BASE: resolves its operand in SYMTAB (or as a literal/address) and sets base_address.
+When encountering NOBASE: resets base_address = None.
+Neither directive generates object code.
+
+
+
+
+Current Scope & Limitations
+
+Storage Directives (BYTE, WORD): Deferred to Stage 3.
+Object File Records (H, T, M, E): Deferred to Stage 4.
+
+
+Verification Results
+
+Syntax Check: python -m py_compile src/pass2.py completed with exit code 0.
+Focused Instruction Encoding Verification:      
+RSUB \rightarrow 4F0000
+STL RETADR (PC-relative) \rightarrow 17201A
++JSUB RDREC (Format 4) \rightarrow 4B10102D
+LDA #3 (Immediate numeric direct) \rightarrow 010003
+COMPR A,S (Format 2) \rightarrow A004
+CLEAR X (Format 2) \rightarrow B410
+STCH BUFFER,X (Base-relative + indexed) \rightarrow 57A012
+JLT LOOP (Negative PC displacement) \rightarrow 3B2FFD
+J @RETADR (Indirect addressing) \rightarrow 3E2006
+LDA =C'EOF' (Literal addressing) \rightarrow 032018
+Out-of-range displacements when BASE is inactive or exhausted are correctly caught and flagged.
+
+ChatGPT:
+Implement Pass 2 Format 3 and Format 4 instruction encoding
+
+If you want, I can:
+
+Implement Pass 2 Stage 2 Format 3 and 4 encoding now
+Describe detailed encoding of n,i,x,b,p,e bits for Formats 3 and 4
+Summarize how literals, symbols, immediate values are resolved in Pass 2

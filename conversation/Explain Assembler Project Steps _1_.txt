@@ -1,0 +1,1849 @@
+Exported with GPTAha Free · Remove watermark: https://www.gptaha.com/pricing?utm_source=export_watermark
+
+Explain Assembler Project Steps (1)
+============================================================
+
+Assistant:
+Let's start! We'll build your SIC/XE assembler gradually, understand every part, and test it as we go.
+
+According to your university project guide, the assembler must be a **two-pass SIC/XE assembler** that runs in the terminal. We'll begin with Pass 1, but first we need to understand what the assembler is actually doing. 
+
+# Lesson 1: Understanding the assembler
+
+Imagine you write this assembly program:
+
+```asm
+COPY    START  1000
+FIRST   LDA    VALUE
+        ADD    FIVE
+        STA    RESULT
+VALUE   WORD   5
+FIVE    WORD   1
+RESULT  RESW   1
+        END    FIRST
+```
+
+Your computer cannot directly execute these assembly instructions. The assembler's job is to translate them into machine code.
+
+The process looks like this:
+
+<box border radius="lg" padding={3} gap={2} align="center">
+  <box background="rgba(59,130,246,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Assembly source file**
+
+    <text color="secondary" size="xs">COPY.asm</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="lg"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Pass 1**
+
+    <text color="secondary" size="xs">Assign addresses and build tables</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="lg"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Pass 2**
+
+    <text color="secondary" size="xs">Resolve symbols and generate machine code</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="lg"/>
+  <box background="rgba(59,130,246,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Object program**
+
+    <text color="secondary" size="xs">H, T, M and E records</text>
+  </box>
+</box>
+
+# Lesson 2: What is Pass 1?
+
+Pass 1 does not generate the final machine code.
+
+Its main job is to determine **where everything belongs in memory**.
+
+It does five important things:
+
+1. Reads each assembly source line.
+2. Determines the size of each instruction or directive.
+3. Updates the Location Counter (LOCCTR).
+4. Builds the Symbol Table (SYMTAB).
+5. Tracks literals in the Literal Table (LITTAB).
+
+It also preserves the parsed source information and addresses for Pass 2, and determines program length after allocating the final literal pool. <FileCite ref_id="turn2file1"/>
+
+## Lesson 3: Understand the Location Counter (LOCCTR)
+
+Think of LOCCTR as a marker showing the next available memory address.
+
+For example, our program starts at hexadecimal address `1000`.
+
+- `LDA` is a Format 3 instruction, so it occupies 3 bytes.
+- `ADD` is Format 3, so it occupies 3 bytes.
+- `STA` is Format 3, so it occupies 3 bytes.
+- `WORD` reserves 3 bytes.
+- `RESW 1` reserves 3 bytes.
+
+Let's follow the addresses:
+
+| Assembly line | Size | Address |
+|---|---:|---:|
+| `LDA VALUE` | 3 bytes | 1000 |
+| `ADD FIVE` | 3 bytes | 1003 |
+| `STA RESULT` | 3 bytes | 1006 |
+| `VALUE WORD 5` | 3 bytes | 1009 |
+| `FIVE WORD 1` | 3 bytes | 100C |
+| `RESULT RESW 1` | 3 bytes | 100F |
+
+<text color="secondary" size="xs">All addresses and sizes here are hexadecimal where applicable.</text>
+
+The final LOCCTR is `1012`, meaning the program length is:
+
+\[
+1012_{16}-1000_{16}=12_{16}
+\]
+
+So the program occupies 18 decimal bytes.
+
+**Important:** `RESW 1` reserves three bytes but does not generate initialized object-code bytes.
+
+## Lesson 4: Understand the Symbol Table (SYMTAB)
+
+A symbol is simply a label that represents a memory address.
+
+Look at these lines:
+
+```asm
+VALUE   WORD  5
+FIVE    WORD  1
+RESULT  RESW  1
+```
+
+Pass 1 stores their labels and addresses in a table:
+
+| Symbol | Address |
+|---|---|
+| VALUE | 1009 |
+| FIVE | 100C |
+| RESULT | 100F |
+
+Why do we need this?
+
+Look at:
+
+```asm
+LDA VALUE
+```
+
+When Pass 2 processes this instruction, it needs to know where `VALUE` is located.
+
+Pass 1 has already saved that information in SYMTAB.
+
+This also solves the problem of *forward references*: when an instruction uses a label that appears later in the source program.
+
+## Lesson 5: Understand the other important tables
+
+There are two more concepts you should know.
+
+**OPTAB — Operation Table**
+
+Contains information about instructions, such as:
+
+- Mnemonic: `LDA`
+- Opcode
+- Instruction format
+- Instruction size
+
+Pass 1 uses it to know how many bytes to add to LOCCTR.
+
+**LITTAB — Literal Table**
+
+Stores literals used in assembly instructions.
+
+For example:
+
+```asm
+        LDA =C'EOF'
+```
+
+The literal `=C'EOF'` represents a constant value that needs storage in memory.
+
+Pass 1 tracks it and allocates its address when it encounters `LTORG` or `END`.
+
+<FileCite ref_id="turn2file2"/>
+
+# Lesson 6: Your first Pass 1 exercise
+
+Before we start implementing anything, I want to make sure you understand how the process works.
+
+Try answering these three questions:
+
+{@body const questions=[{q:"If LOCCTR is 2000 and the next instruction is Format 3, what is the next LOCCTR?",opts:["2001","2002","2003","2004"],a:"2003",why:"Format 3 occupies 3 bytes, so 2000 + 3 = 2003 (hexadecimal)."}, {q:"If a label called LOOP is at address 2010, where is that information stored?",opts:["OPTAB","SYMTAB","LITTAB","Object file"],a:"SYMTAB",why:"SYMTAB stores labels and their assigned addresses."},{q:"Does RESW 1 generate initialized object-code bytes?",opts:["Yes, 1 byte","Yes, 3 bytes","No, it only reserves 3 bytes","No, it reserves 1 byte"],a:"No, it only reserves 3 bytes",why:"RESW reserves three bytes per word but does not generate object bytes."}]}
+{@body const [answers,setAnswers]=DIL.useState({})}
+{@body const [submitted,setSubmitted]=DIL.useState(false)}
+<box border radius="lg" padding={3} gap={3}>
+  <row align="center" justify="between">
+    **Quick knowledge check**
+    <badge color="info">3 questions</badge>
+  </row>
+  {#each questions as q,i}
+    <box gap={2}>
+      **{i+1}. {q.q}**
+      <radio-group direction="col" value={answers[i]||""} onChange={v=>{setAnswers(p=>({...p,[i]:v}));setSubmitted(false);}}>
+        {#each q.opts as opt}
+          <radio value={opt}>{opt}</radio>
+        {/each}
+      </radio-group>
+      {#if submitted}
+        <box background="surface-secondary" radius="md" padding={2} gap={1}>
+          <row align="center" gap={2}>
+            {#if answers[i]===q.a}
+              <icon name="check-circle-filled" color="success"/>
+              <text color="success" weight="medium" size="sm">Correct!</text>
+            {:else}
+              <icon name="x-circle" color="danger"/>
+              <text color="danger" weight="medium" size="sm">Correct answer: {q.a}</text>
+            {/if}
+          </row>
+          <text size="sm">{q.why}</text>
+        </box>
+      {/if}
+    </box>
+    {#if i!==2}
+      <divider color="subtle"/>
+    {/if}
+  {/each}
+  <button block disabled={Object.keys(answers).length!==3} onClick={()=>setSubmitted(true)}>Check my answers</button>
+  {#if submitted}
+    <title size="lg" color="success" textAlign="center">{questions.filter((q,i)=>answers[i]===q.a).length} / 3 correct</title>
+  {/if}
+</box>
+
+**One more thing before we touch Antigravity:** Which programming language are you using for the project?
+
+- Python
+- C++
+- C#
+
+Once I know, we'll plan the first small implementation task together.
+
+----------------------------------------
+
+User:
+ill make the project on python
+
+----------------------------------------
+
+Assistant:
+Perfect! We'll use **Python** for your SIC/XE assembler. It's a good choice because it's easier to understand and lets us focus on the assembler concepts rather than complicated language syntax.
+
+Now we'll prepare the first development stage.
+
+# Stage 1: Prepare the Python project
+
+Your project should eventually look like this:
+
+```text
+YourProject/
+│
+├── src/
+│   ├── main.py
+│   ├── pass1.py
+│   ├── pass2.py
+│   ├── optab.py
+│   ├── tables.py
+│   └── parser.py
+│
+├── test/
+│   ├── actual/
+│   └── developmental tests...
+│
+├── screenshot/
+├── conversation/
+├── README.md
+└── .gitignore
+```
+
+Don't worry about creating all these Python files yet. We'll create them when we understand what each one does.
+
+## Step 1: Check Python installation
+
+Open the Antigravity terminal and run:
+
+```bash
+python --version
+```
+
+You should see something similar to:
+
+```text
+Python 3.12.5
+```
+
+If that doesn't work, try:
+
+```bash
+py --version
+```
+
+## Step 2: Ask Antigravity to prepare your project
+
+Paste this into its Agent chat:
+
+<WritingBlock id="51937" variant="chat_message">I have chosen Python for my SIC/XE university assembler project.
+
+Please inspect my existing repository and check whether Python is installed and accessible from the terminal.
+
+For now:
+1. Do not write any assembler implementation.
+2. Do not create unnecessary Python files.
+3. Do not modify existing files.
+4. Check the current project folder structure.
+5. Tell me whether the project is ready for Python development.
+
+Explain any issues you find in beginner-friendly language.</WritingBlock>
+
+## Step 3: Understand what we'll build
+
+Here is our planned development order:
+
+<list connector="solid" marker="number" gap={2}>
+  <list-item>
+    **Project preparation**
+
+    Check Python, organize folders, and understand the project structure.
+  </list-item>
+  <list-item>
+    **Source code parser**
+
+    Learn how to read assembly lines and separate labels, instructions, and operands.
+  </list-item>
+  <list-item>
+    **OPTAB and instruction information**
+
+    Understand instruction names, opcodes, and formats.
+  </list-item>
+  <list-item>
+    **Pass 1**
+
+    Calculate addresses and build SYMTAB and LITTAB.
+  </list-item>
+  <list-item>
+    **Pass 2**
+
+    Convert instructions into machine code.
+  </list-item>
+  <list-item>
+    **Object program generation**
+
+    Generate H, T, M, and E records.
+  </list-item>
+  <list-item>
+    **Testing and final submission**
+
+    Test errors and edge cases, prepare screenshots, and complete README.
+  </list-item>
+</list>
+
+**Our rule:** Every stage will be explained before we ask Antigravity to implement it. You'll review the code, test it, and write your own commit messages.
+
+---
+
+Tell me what Antigravity shows after Step 2, and we'll begin with the parser: <FollowUp value="Start building the parser" query="My SIC/XE project uses Python and is open in Antigravity. Guide me step by step through understanding and implementing the source code parser, explaining everything before asking Antigravity to write code."/>.
+
+----------------------------------------
+
+User:
+i added the op tables and register tables what should be my next step
+
+----------------------------------------
+
+Assistant:
+Great! Since you've already added the **OPTAB (Operation Table)** and **Register Table**, you've completed an important part of the assembler's preparation.
+
+The next step should be **building the source-code parser**.
+
+I recommend doing this before Pass 1 because Pass 1 needs to understand every assembly line before it can calculate memory addresses.
+
+# Next step: Build the SIC/XE source parser
+
+## 1. Understand what the parser does
+
+Imagine the assembler receives this line:
+
+```asm
+FIRST   LDA   #5
+```
+
+The parser's job is to separate it into three pieces:
+
+| Field | Value | Meaning |
+|---|---|---|
+| Label | FIRST | Name of this memory location |
+| Operation | LDA | Instruction to execute |
+| Operand | #5 | Value or address used |
+
+It should also handle lines without labels:
+
+```asm
+        ADD   VALUE
+```
+
+And directives:
+
+```asm
+VALUE   WORD  10
+```
+
+The parser does not calculate addresses or generate machine code. It only reads and organizes the source.
+
+## 2. What should the parser recognize?
+
+Your parser should handle these situations:
+
+| Input | What the parser should understand |
+|---|---|
+| `FIRST LDA VALUE` | Label, instruction, operand |
+| `LDA VALUE` | Instruction, operand, no label |
+| `+JSUB TARGET` | Extended format instruction |
+| `LDA #5` | Immediate addressing |
+| `LDA @VALUE` | Indirect addressing |
+| `STA VALUE,X` | Indexed addressing |
+| `VALUE WORD 10` | Label and directive |
+| `END FIRST` | END directive |
+| `. This is a comment` | Comment, not an instruction |
+| Empty line | Ignore safely |
+
+It should preserve the original line number so that later errors can identify exactly where they occurred.
+
+## 3. Create a parser test plan
+
+Before writing the parser, prepare these test cases:
+
+1. An instruction with a label.
+2. An instruction without a label.
+3. An instruction with an immediate operand.
+4. An instruction with an indirect operand.
+5. An instruction with indexed addressing.
+6. A directive such as `WORD`.
+7. A comment and an empty line.
+8. An invalid instruction.
+
+The parser should identify invalid instructions rather than silently treating them as valid.
+
+## 4. Ask Antigravity to implement the parser
+
+Open the Agent chat and paste this prompt:
+
+<WritingBlock id="58321" variant="chat_message">I have already created the SIC/XE operation table (OPTAB) and register table.
+
+My next task is to implement the source-code parser for my Python SIC/XE assembler.
+
+Before making changes:
+1. Inspect my existing OPTAB and register table files.
+2. Explain how the parser should use these tables.
+3. Explain the parsing approach you intend to use.
+
+Then implement ONLY the parser.
+
+Requirements:
+- Read SIC/XE assembly source lines.
+- Separate labels, operation mnemonics, and operands.
+- Support instructions with and without labels.
+- Support extended instructions such as +JSUB.
+- Preserve operands such as #5, @VALUE, and VALUE,X.
+- Recognize assembler directives.
+- Handle blank lines and comments.
+- Preserve original line numbers and source text.
+- Detect invalid or unrecognized operation names.
+- Do not calculate memory addresses.
+- Do not generate machine code.
+- Do not implement Pass 1 or Pass 2 yet.
+
+Add developmental tests for the parser, run them, and explain the results.
+
+Do not rewrite my existing OPTAB or register table. Keep the implementation understandable for a university student.</WritingBlock>
+
+## 5. What should you check after Antigravity finishes?
+
+Don't immediately accept everything. Check that:
+
+- It reused your existing tables.
+- It didn't duplicate your OPTAB or register information.
+- It didn't start implementing Pass 1.
+- It created tests and ran them.
+- You understand how it separates labels, operations, and operands.
+
+<badge color="success">Our next milestone</badge>
+
+Once the parser works, we'll move to **Pass 1**, where we'll introduce LOCCTR and SYMTAB and start assigning memory addresses.
+
+One important thing: after Antigravity finishes, show me its parser files or a screenshot of the project structure. I'll help you review whether the design is correct before moving forward.
+
+----------------------------------------
+
+User:
+shouldnt i add directives first?
+
+----------------------------------------
+
+Assistant:
+Yes! You're thinking in the right direction. In fact, **we should define and organize the directives before implementing the parser and Pass 1.**
+
+The reason is that directives behave differently from normal machine instructions. Your assembler needs to recognize them and understand what each one does.
+
+## 1. First, understand the SIC/XE directives
+
+Your project requires these directives:
+
+| Directive | Purpose | Example |
+|---|---|---|
+| `START` | Defines the starting address | `COPY START 1000` |
+| `END` | Marks the end of the program | `END FIRST` |
+| `BYTE` | Defines a constant of bytes | `DATA BYTE C'ABC'` |
+| `WORD` | Defines a 3-byte value | `NUM WORD 100` |
+| `RESB` | Reserves a number of bytes | `BUFFER RESB 20` |
+| `RESW` | Reserves a number of words (3 bytes each) | `TABLE RESW 10` |
+| `BASE` | Specifies the base register value for addressing | `BASE VALUE` |
+| `NOBASE` | Disables base-relative addressing | `NOBASE` |
+| `LTORG` | Allocates pending literals | `LTORG` |
+
+These are assembler directives, not CPU instructions. <FileCite ref_id="turn1file7"/>
+
+## 2. Should directives go inside OPTAB?
+
+No. Keep them separate.
+
+Your project should conceptually have:
+
+```text
+src/
+├── optab.py          # Machine instructions
+├── registers.py      # Register names and codes
+├── directives.py     # Assembler directives
+├── parser.py         # Reads assembly source
+├── pass1.py
+├── pass2.py
+└── main.py
+```
+
+- OPTAB describes actual SIC/XE instructions such as `LDA`, `STA`, and `ADD`.
+- Register table describes registers such as `A`, `X`, and `L`.
+- Directives describe instructions to the assembler, such as `START`, `RESW`, and `BASE`.
+
+## 3. Your next task in Antigravity
+
+Let's create the directive definitions first, without implementing their full behavior yet.
+
+Paste this:
+
+<WritingBlock id="62481" variant="chat_message">I have already created my SIC/XE OPTAB and register tables.
+
+My next task is to organize the assembler directives.
+
+Please:
+1. Inspect my existing project structure and table files.
+2. Create a separate directives.py file inside src.
+3. Define the required directives: START, END, BYTE, WORD, RESB, RESW, BASE, NOBASE, and LTORG.
+4. Organize them clearly and explain the purpose of each one.
+5. Do not add directives to OPTAB.
+6. Do not implement Pass 1, Pass 2, or machine-code generation.
+7. Do not modify my existing OPTAB or register tables.
+8. Run a small test to verify that all nine directive names are recognized.
+
+Explain your changes in beginner-friendly language.</WritingBlock>
+
+## 4. What comes after directives?
+
+Our updated development order will be:
+
+<list connector="solid" marker="number" gap={2}>
+  <list-item>OPTAB and register tables — completed</list-item>
+  <list-item>Directive definitions — next</list-item>
+  <list-item>Source-code parser</list-item>
+  <list-item>Pass 1: LOCCTR, SYMTAB, LITTAB</list-item>
+  <list-item>Pass 2: instruction encoding</list-item>
+  <list-item>Object program generation</list-item>
+  <list-item>Testing and documentation</list-item>
+</list>
+
+**One important distinction:** defining directives now is not the same as implementing their behavior. For example, `RESW` will eventually need to increase LOCCTR by three times its operand. We'll implement that behavior during Pass 1.
+
+Once Antigravity creates `directives.py`, show me what it created and we'll review it before continuing.
+
+----------------------------------------
+
+User:
+what should i write in the commit message
+
+----------------------------------------
+
+Assistant:
+Since you're adding the directive definitions, your commit message should describe exactly that.
+
+You can use this as inspiration:
+
+**Commit title:**
+`Add SIC/XE directive definitions`
+
+**Commit description (optional):**
+`Define the nine required assembler directives separately from OPTAB and add a basic recognition test.`
+
+Remember, your university guide requires you to write your own commit descriptions, so adjust the wording to reflect what you actually did.
+
+After committing, push it to GitHub.
+
+----------------------------------------
+
+User:
+ok explain the directives more
+
+----------------------------------------
+
+Assistant:
+Of course! Let's understand all **9 SIC/XE assembler directives** properly, because they're very important for Pass 1 and Pass 2.
+
+The most important thing to understand first is:
+
+**A directive is not an instruction that the CPU executes.** It is a command that tells the assembler how to organize the program, reserve memory, or generate data.
+
+For example:
+
+- `LDA VALUE` tells the CPU to load a value from memory.
+- `RESW 5` tells the assembler to reserve memory for five words. The CPU doesn't execute `RESW`.
+
+# 1. START — Starting address
+
+<badge color="info">Used mainly in Pass 1</badge>
+
+Example:
+
+```asm
+COPY    START   1000
+```
+
+This tells the assembler:
+
+- The program is called `COPY`.
+- The program should start at hexadecimal address `1000`.
+- The Location Counter (LOCCTR) should initially be set to `1000`.
+
+Think of it as telling the assembler where your program should begin in memory.
+
+**What happens internally?**
+
+If the next instruction is a Format 3 instruction, it will be assigned address `1000`, and LOCCTR will move to `1003`.
+
+# 2. END — End of source program
+
+<badge color="info">Used in Pass 1 and Pass 2</badge>
+
+Example:
+
+```asm
+        END     FIRST
+```
+
+This tells the assembler that the source program has ended.
+
+The operand `FIRST` identifies the execution starting address (the entry point).
+
+For example:
+
+```asm
+COPY    START   1000
+FIRST   LDA     VALUE
+        RSUB
+VALUE   WORD    5
+        END     FIRST
+```
+
+Here, the entry point is the address assigned to `FIRST`.
+
+**Important:** `END` does not mean the machine immediately stops executing. It tells the assembler where the source program ends and which address should be recorded as the execution entry point.
+
+# 3. BYTE — Define a constant in bytes
+
+<badge color="info">Used in Pass 1 and Pass 2</badge>
+
+`BYTE` lets you place a constant directly into memory.
+
+There are two common types.
+
+**A. Character constant**
+
+```asm
+MESSAGE BYTE C'ABC'
+```
+
+This stores three characters:
+
+| Character | ASCII hexadecimal |
+|---|---|
+| A | 41 |
+| B | 42 |
+| C | 43 |
+
+The generated object bytes are:
+
+```text
+414243
+```
+
+The size is 3 bytes because there are three characters.
+
+**B. Hexadecimal constant**
+
+```asm
+DATA BYTE X'F1A2'
+```
+
+This stores:
+
+```text
+F1 A2
+```
+
+The size is 2 bytes because there are two complete bytes.
+
+**Important:** The hexadecimal constant must contain a valid number of hexadecimal digits and complete bytes.
+
+# 4. WORD — Define a 3-byte value
+
+<badge color="info">Used in Pass 1 and Pass 2</badge>
+
+Example:
+
+```asm
+NUMBER WORD 100
+```
+
+A SIC/XE word is always 3 bytes (24 bits).
+
+The decimal number 100 is hexadecimal `64`.
+
+It is stored as:
+
+```text
+000064
+```
+
+So even though the number is only 100, it occupies three bytes.
+
+Another example:
+
+```asm
+NUMBER WORD 5
+```
+
+Object bytes:
+
+```text
+000005
+```
+
+**Difference between BYTE and WORD:**
+
+| Directive | Memory size |
+|---|---:|
+| `BYTE C'ABC'` | 3 bytes |
+| `BYTE X'F1A2'` | 2 bytes |
+| `WORD 100` | Always 3 bytes |
+
+# 5. RESB — Reserve bytes
+
+<badge color="info">Used in Pass 1</badge>
+
+Example:
+
+```asm
+BUFFER RESB 10
+```
+
+This reserves 10 bytes of memory.
+
+It does not initialize those bytes and does not generate object-code bytes for them.
+
+Imagine you want to reserve space for a text buffer. You don't know what values will be stored there yet, so you reserve the memory.
+
+If LOCCTR starts at `1000`, after `RESB 10` it becomes:
+
+\[
+1000_{16}+10_{10}=100A_{16}
+\]
+
+Notice that the operand `10` is decimal, while LOCCTR is hexadecimal.
+
+# 6. RESW — Reserve words
+
+<badge color="info">Used in Pass 1</badge>
+
+Example:
+
+```asm
+TABLE RESW 5
+```
+
+This reserves five words.
+
+Each word occupies 3 bytes.
+
+Therefore:
+
+\[
+5 \times 3 = 15 \text{ bytes}
+\]
+
+If LOCCTR starts at `1000`, the next address becomes:
+
+\[
+1000_{16}+15_{10}=100F_{16}
+\]
+
+**Remember this:**
+
+- `RESB 5` reserves 5 bytes.
+- `RESW 5` reserves 15 bytes.
+
+Neither generates initialized object-code bytes.
+
+# 7. BASE — Set the base register value for addressing
+
+<badge color="info">Used in Pass 2</badge>
+
+Example:
+
+```asm
+        BASE    TABLE
+```
+
+This tells the assembler to use the address of `TABLE` as the base value when trying to encode Format 3 instructions using base-relative addressing.
+
+Why is this necessary?
+
+SIC/XE Format 3 instructions have only a 12-bit displacement.
+
+That means they can represent a displacement from 0 to 4095 when using base-relative addressing.
+
+Suppose:
+
+- Address of `TABLE` = `3000`
+- Address of `VALUE` = `3500`
+
+Then:
+
+\[
+\text{Displacement}=3500_{16}-3000_{16}=500_{16}
+\]
+
+`500` hexadecimal fits in 12 bits, so the assembler can use base-relative addressing.
+
+**Important:** `BASE` does not actually load the CPU's B register. It only tells the assembler what base value to assume when generating object code.
+
+# 8. NOBASE — Disable base-relative addressing
+
+<badge color="info">Used in Pass 2</badge>
+
+Example:
+
+```asm
+        BASE    TABLE
+        LDA     VALUE
+        NOBASE
+```
+
+This tells the assembler to stop using the previously specified base value for subsequent instructions.
+
+Why would you need this?
+
+Because you may have one section of your program where base-relative addressing is useful, then another where you want the assembler to use PC-relative addressing instead.
+
+After `NOBASE`, the assembler should not use the old BASE value.
+
+# 9. LTORG — Allocate literals
+
+<badge color="info">Used in Pass 1 and Pass 2</badge>
+
+This is one of the more interesting directives.
+
+Consider:
+
+```asm
+        LDA     =C'EOF'
+        LTORG
+```
+
+What is `=C'EOF'`?
+
+It's a literal: a constant that the programmer wants the assembler to store in memory.
+
+The assembler must allocate memory for it.
+
+`LTORG` tells the assembler:
+
+"Place all pending literals here."
+
+For example:
+
+| Item | Size |
+|---|---:|
+| `LDA =C'EOF'` | 3 bytes |
+| Literal `EOF` | 3 bytes |
+
+When the assembler reaches `LTORG`, it assigns the literal a memory address and reserves its 3 bytes.
+
+If there is no `LTORG`, the assembler will allocate pending literals at the end of the program when it encounters `END`.
+
+---
+
+# 10. How all directives affect LOCCTR
+
+This is especially important for your upcoming Pass 1 implementation.
+
+| Directive | What happens to LOCCTR? |
+|---|---|
+| START | Set LOCCTR to the starting address |
+| END | Allocate remaining literals and finish Pass 1 |
+| BYTE | Increase by the number of bytes defined |
+| WORD | Increase by 3 |
+| RESB | Increase by the specified number |
+| RESW | Increase by 3 × specified number |
+| BASE | No change |
+| NOBASE | No change |
+| LTORG | Increase by the sizes of allocated literals |
+
+# 11. Let's test your understanding
+
+{@body const qs=[{q:"What is the memory size of `TABLE RESW 4`?",o:["4 bytes","8 bytes","12 bytes","16 bytes"],a:2,e:"RESW reserves 3 bytes per word. 4 × 3 = 12 bytes."},{q:"What object bytes does `DATA BYTE C'AB'` generate?",o:["00004142","4142","AB","000042"],a:1,e:"A is 41 and B is 42 in ASCII hexadecimal, so the bytes are 4142."},{q:"Does BASE load the actual CPU B register?",o:["Yes","No"],a:1,e:"BASE is an assembler directive. It sets the assumed base address for encoding; it doesn't execute a CPU instruction."},{q:"What does LTORG do?",o:["Ends the program","Allocates pending literals","Reserves one word","Sets the starting address"],a:1,e:"LTORG assigns memory addresses to pending literals and advances LOCCTR."},{q:"If LOCCTR is 2000 and you encounter RESB 10, what is the next LOCCTR?",o:["200A","2010","2003","201A"],a:0,e:"10 is decimal. 2000 hexadecimal + 0A hexadecimal = 200A."}]}
+{@body const [ans,setAns]=DIL.useState({})}
+{@body const [checked,setChecked]=DIL.useState(false)}
+<box border radius="lg" padding={3} gap={3}>
+  <row align="center" justify="between">
+    **Directives quiz**
+    <badge color="info">5 questions</badge>
+  </row>
+  {#each qs as q,i}
+    <box gap={2}>
+      **{i+1}. {q.q}**
+      <radio-group direction="col" value={ans[i]===undefined?"":String(ans[i])} onChange={v=>{setAns(p=>({...p,[i]:Number(v)}));setChecked(false);}}>
+        {#each q.o as opt,j}
+          <radio value={String(j)}>{opt}</radio>
+        {/each}
+      </radio-group>
+      {#if checked}
+        <box background="surface-secondary" radius="md" padding={2} gap={1}>
+          <text color={ans[i]===q.a?"success":"danger"} weight="medium" size="sm">{ans[i]===q.a?"Correct!":"Not quite. Correct answer: "+q.o[q.a]}</text>
+          <text size="sm">{q.e}</text>
+        </box>
+      {/if}
+    </box>
+    {#if i!==qs.length-1}
+      <divider color="subtle"/>
+    {/if}
+  {/each}
+  <button block disabled={Object.keys(ans).length!==5} onClick={()=>setChecked(true)}>Check answers</button>
+  {#if checked}
+    <title textAlign="center" color="success" size="xl">{qs.filter((q,i)=>ans[i]===q.a).length} / 5 correct</title>
+  {/if}
+</box>
+
+**What comes next?**
+
+Once you understand these directives, we'll move to the parser and teach it to distinguish between:
+- Normal machine instructions (LDA, ADD, STA).
+- Assembler directives (WORD, RESW, BASE).
+- Labels, operands, and comments.
+
+Then we'll use that information to build Pass 1.
+
+You can send me your quiz answers, or ask me to walk through a complete assembly program showing exactly how each directive changes LOCCTR.
+
+----------------------------------------
+
+User:
+ok lets make a massive recap after im done with the main code whats the next step in the code
+
+----------------------------------------
+
+Assistant:
+Absolutely! We'll save the massive recap for when the main assembler code is finished. That recap will cover the entire project from beginning to end, including what every file does, how the components connect, how the assembler works, and questions you might face in your university assessment.
+
+For now, let's focus on the next coding step.
+
+# Your next step: Build the source-code parser
+
+You've already worked on:
+- OPTAB — instruction names, opcodes and formats.
+- Register Table — register names and codes.
+- Directives — the nine required assembler directives.
+
+The next logical step is the **parser**.
+
+## 1. What are we building?
+
+The parser will read assembly source code and organize every line into structured information.
+
+For example, it receives:
+
+```asm
+FIRST   LDA   #5
+        ADD   VALUE
+VALUE   WORD  10
+```
+
+And identifies:
+
+| Label | Operation | Operand |
+|---|---|---|
+| FIRST | LDA | #5 |
+| — | ADD | VALUE |
+| VALUE | WORD | 10 |
+
+It should also preserve:
+- Original line number.
+- Original source line.
+- Whether the line is a comment.
+- Whether the operation is recognized.
+- The operand exactly as written, including `#`, `@`, and `,X`.
+
+## 2. What files should you have?
+
+Your `src` folder should eventually look something like this:
+
+```text
+src/
+├── main.py
+├── optab.py
+├── registers.py
+├── directives.py
+├── parser.py       <-- NEXT
+├── pass1.py
+├── pass2.py
+└── object_program.py
+```
+
+You don't need to create all these files now. We'll add them as we develop each component.
+
+## 3. Give Antigravity this task
+
+<WritingBlock id="73182" variant="chat_message">My next development task is the source-code parser for my Python SIC/XE assembler.
+
+First inspect my existing OPTAB, register table, and directives files.
+
+Then implement the parser with these requirements:
+
+1. Read SIC/XE assembly source files line by line.
+2. Separate each line into label, operation, and operand.
+3. Support lines with and without labels.
+4. Support extended instructions such as +JSUB.
+5. Preserve immediate addressing (#), indirect addressing (@), and indexed addressing (,X).
+6. Recognize all nine assembler directives.
+7. Handle comments and blank lines.
+8. Preserve original line numbers and source text.
+9. Detect unknown operations and malformed source lines.
+10. Return structured information that Pass 1 can use later.
+
+Important restrictions:
+- Do not implement Pass 1 or Pass 2.
+- Do not calculate memory addresses.
+- Do not generate machine code.
+- Do not rewrite my existing tables.
+- Do not duplicate OPTAB, register, or directive definitions.
+
+Create developmental tests for different parsing cases, run them, and explain the results.
+
+Keep the code understandable for a university student. Before modifying files, explain your intended design.</WritingBlock>
+
+## 4. How we'll know this stage is finished
+
+<box border radius="lg" padding={3} gap={2}>
+  **Parser completion checklist**
+  {@body const tasks=["Recognizes labels correctly","Recognizes instructions correctly","Recognizes directives correctly","Handles operands and addressing symbols","Handles comments and blank lines","Preserves line numbers","Detects invalid operations","Passes developmental tests"]}
+  {@body const [done,setDone]=DIL.useState([])}
+  <row align="center" justify="between">
+    <text color="secondary" size="xs" tabularNums>{done.length} of {tasks.length} completed</text>
+    <badge color={done.length===tasks.length?"success":"secondary"}>{Math.round(done.length/tasks.length*100)}%</badge>
+  </row>
+  <box background="surface-tertiary" radius="full" height="6px" clip>
+    <box background="#16A34A" height="6px" radius="full" width={`${done.length/tasks.length*100}%`}/>
+  </box>
+  {#each tasks as task,i}
+    <checkbox key={i} checked={done.includes(i)} onChange={v=>setDone(p=>v?[...p,i]:p.filter(x=>x!==i))}>{task}</checkbox>
+  {/each}
+</box>
+
+## 5. What comes after the parser?
+
+Our development roadmap:
+
+<list connector="solid" marker="number" gap={2}>
+  <list-item>
+    <badge color="success">Already prepared</badge> **OPTAB, registers and directives**
+  </list-item>
+  <list-item>
+    <badge color="info">Next</badge> **Parser**
+  </list-item>
+  <list-item>**Pass 1** — LOCCTR, SYMTAB, LITTAB, literal pools and program length.</list-item>
+  <list-item>**Pass 2** — Format 1, 2, 3 and 4 encoding, addressing modes and expressions.</list-item>
+  <list-item>**Object program generation** — H, T, M and E records.</list-item>
+  <list-item>**Error handling and integration** — connect everything and handle invalid programs.</list-item>
+  <list-item>**Final testing and submission** — required samples, screenshots and README.</list-item>
+</list>
+
+**One important rule:** Don't move to Pass 1 just because Antigravity has generated a parser. Move on when you've reviewed it, understand it, and its tests pass.
+
+When Antigravity finishes the parser, bring me its result and we'll review it together.
+
+----------------------------------------
+
+User:
+create me a message for the commit
+
+----------------------------------------
+
+Assistant:
+**Commit title:**
+
+`Implement SIC/XE source code parser`
+
+**Description:**
+
+`Add source parsing functionality to identify labels, operations, operands, directives, comments, and line numbers. Include developmental tests for parsing different SIC/XE assembly statements.`
+
+Make sure the description accurately reflects what you implemented and tested.
+
+----------------------------------------
+
+User:
+Explain me all the was done till this point and how everything works
+
+----------------------------------------
+
+Assistant:
+Absolutely. Let's pause development for a moment and put everything together. I want you to understand not just what files you're creating, but **why they exist, what each one does, and how they will eventually work together to turn assembly language into machine code.**
+
+I'll explain this as if we're preparing you to explain your project to your university instructor.
+
+# Part 1: What are you building?
+
+You're building a **SIC/XE Two-Pass Assembler using Python**.
+
+An assembler is a program that translates assembly language into machine code.
+
+For example, a programmer might write:
+
+```asm
+COPY    START   1000
+FIRST   LDA     VALUE
+        ADD     FIVE
+        STA     RESULT
+VALUE   WORD    5
+FIVE    WORD    1
+RESULT  RESW    1
+        END     FIRST
+```
+
+A computer doesn't directly understand instructions such as `LDA`, `ADD`, or `STA`.
+
+Your assembler takes this source program and converts it into an object program containing hexadecimal machine-code information.
+
+The process has two main passes:
+
+<box border radius="lg" padding={3} gap={3} align="center">
+  <box background="rgba(59,130,246,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Assembly source code**
+
+    <text color="secondary" size="xs">The program written by the programmer</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="xl"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Pass 1**
+
+    <text color="secondary" size="xs">Understand the program and assign memory addresses</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="xl"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Pass 2**
+
+    <text color="secondary" size="xs">Translate instructions into machine code</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="xl"/>
+  <box background="rgba(59,130,246,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Object program**
+
+    <text color="secondary" size="xs">H, T, M and E records</text>
+  </box>
+</box>
+
+Why two passes?
+
+Because sometimes an instruction refers to a label that appears later in the program.
+
+For example:
+
+```asm
+        LDA VALUE
+        ...
+VALUE   WORD 5
+```
+
+When the assembler first encounters `LDA VALUE`, it might not know where `VALUE` is located yet.
+
+Pass 1 discovers the address. Pass 2 uses that address to generate the correct machine code.
+
+That's the main reason we need two passes.
+
+---
+
+# Part 2: What have we prepared so far?
+
+Based on what you've told me, you've added your OPTAB and register tables, organized the directive definitions, and worked on the source parser. I haven't seen the actual files yet, so I'll explain their intended responsibilities rather than assume every implementation detail is correct.
+
+## 1. OPTAB — Operation Table
+
+OPTAB stands for Operation Table.
+
+It contains information about the actual SIC/XE machine instructions.
+
+Examples:
+
+- LDA
+- STA
+- ADD
+- SUB
+- COMP
+- JSUB
+- RSUB
+- CLEAR
+- TIX
+
+Each instruction has information associated with it.
+
+For example:
+
+| Instruction | Opcode | Format | Size |
+|---|---|---|---:|
+| LDA | 00 | 3/4 | 3 or 4 |
+| STA | 0C | 3/4 | 3 or 4 |
+| ADD | 18 | 3/4 | 3 or 4 |
+| CLEAR | B4 | 2 | 2 |
+| FIX | C4 | 1 | 1 |
+
+*These are illustrative instruction entries.*
+
+Why do we need OPTAB?
+
+Imagine the assembler reads:
+
+```asm
+        LDA VALUE
+```
+
+It needs to know:
+
+1. Is `LDA` a valid instruction?
+2. What is its opcode?
+3. What format does it use?
+4. How many bytes does it occupy?
+
+OPTAB provides this information.
+
+For example, if `LDA` is Format 3, the assembler knows it occupies three bytes.
+
+That information is particularly important in Pass 1 because LOCCTR needs to increase by the correct amount.
+
+**Think of OPTAB as the assembler's instruction dictionary.**
+
+## 2. Register Table
+
+The register table contains the names of SIC/XE registers and their numerical codes.
+
+The important registers include:
+
+| Register | Register code |
+|---|---:|
+| A | 0 |
+| X | 1 |
+| L | 2 |
+| B | 3 |
+| S | 4 |
+| T | 5 |
+| F | 6 |
+| PC | 8 |
+| SW | 9 |
+
+Why do we need it?
+
+Consider:
+
+```asm
+        CLEAR X
+```
+
+The assembler needs to recognize `X` and translate it into register code `1`.
+
+This becomes important when encoding Format 2 instructions.
+
+For example:
+
+```asm
+        COMPR A,S
+```
+
+The assembler needs to translate both register names into their numerical codes and place those codes into the appropriate parts of the machine instruction.
+
+**Think of the register table as a dictionary that translates register names into numerical codes.**
+
+## 3. Directives
+
+This is another important component you prepared.
+
+Directives are different from normal machine instructions.
+
+A machine instruction tells the CPU what to do.
+
+A directive tells the assembler how to organize memory, interpret data, or generate the object program.
+
+Your project requires nine directives.
+
+Let's understand each one and its role.
+
+<box border radius="lg" padding={3} gap={3}>
+  **START — Define the program's starting address**
+
+  ```asm
+  COPY START 1000
+  ```
+
+  Tells the assembler where the program begins.
+
+  LOCCTR is initialized to hexadecimal `1000`.
+
+  <divider color="subtle"/>
+  **END — Mark the end of the source program**
+
+  ```asm
+  END FIRST
+  ```
+
+  Marks the end of the program and identifies the execution entry point.
+
+  <divider color="subtle"/>
+  **BYTE — Define a constant in bytes**
+
+  ```asm
+  DATA BYTE C'ABC'
+  ```
+
+  Stores three characters, occupying three bytes.
+
+  <divider color="subtle"/>
+  **WORD — Define a three-byte value**
+
+  ```asm
+  NUMBER WORD 5
+  ```
+
+  Stores the value `5` in a three-byte word.
+
+  <divider color="subtle"/>
+  **RESB — Reserve bytes**
+
+  ```asm
+  BUFFER RESB 10
+  ```
+
+  Reserves ten bytes without generating initialized object-code bytes.
+
+  <divider color="subtle"/>
+  **RESW — Reserve words**
+
+  ```asm
+  TABLE RESW 5
+  ```
+
+  Reserves five words. Each word is three bytes, so 15 bytes are reserved.
+
+  <divider color="subtle"/>
+  **BASE — Specify a base address for encoding**
+
+  ```asm
+  BASE TABLE
+  ```
+
+  Tells the assembler which address to use when trying base-relative addressing.
+
+  <divider color="subtle"/>
+  **NOBASE — Disable base-relative addressing**
+
+  ```asm
+  NOBASE
+  ```
+
+  Tells the assembler to stop using the previously specified base value.
+
+  <divider color="subtle"/>
+  **LTORG — Allocate pending literals**
+
+  ```asm
+  LDA =C'EOF'
+  LTORG
+  ```
+
+  Assigns memory addresses to pending literals and reserves their storage.
+</box>
+
+A very important distinction:
+
+Defining the nine directive names is only the first step. Their actual behavior must be implemented in the appropriate pass.
+
+For example, `RESW` must eventually increase LOCCTR by three times its operand.
+
+---
+
+# Part 3: The parser — How the assembler understands source code
+
+This is the bridge between the source program and the actual assembler logic.
+
+Imagine the assembler receives:
+
+```asm
+FIRST   LDA   #5
+        ADD   VALUE
+VALUE   WORD  10
+```
+
+A computer initially receives these as lines of text.
+
+It doesn't automatically know which part is a label, instruction, or operand.
+
+That's why we need a parser.
+
+## What does the parser do?
+
+It separates each source line into structured fields.
+
+| Original line | Label | Operation | Operand |
+|---|---|---|---|
+| `FIRST LDA #5` | FIRST | LDA | #5 |
+| `ADD VALUE` | — | ADD | VALUE |
+| `VALUE WORD 10` | VALUE | WORD | 10 |
+
+The parser should also preserve:
+
+- Original line number.
+- Original source text.
+- Comments.
+- Empty lines.
+- Operand symbols such as `#`, `@`, and `,X`.
+
+### Why is that important?
+
+Because the next stage, Pass 1, needs to know what each line means.
+
+For example, Pass 1 needs to distinguish:
+
+```asm
+FIRST LDA VALUE
+```
+
+from:
+
+```asm
+VALUE WORD 5
+```
+
+The first is a machine instruction.
+
+The second is a directive that defines data.
+
+The parser organizes that information so the next component doesn't have to repeatedly interpret raw text.
+
+**Think of the parser as a translator between human-written assembly lines and structured information that Python can process.**
+
+---
+
+# Part 4: How everything connects
+
+Let's imagine the complete workflow using one instruction:
+
+```asm
+FIRST LDA VALUE
+```
+
+<list connector="solid" marker="number" gap={3}>
+  <list-item>
+    **The parser reads the line.**
+
+    It identifies:
+
+    - Label: `FIRST`
+    - Operation: `LDA`
+    - Operand: `VALUE`
+  </list-item>
+  <list-item>
+    **OPTAB provides instruction information.**
+
+    It recognizes `LDA` and retrieves its opcode and instruction format.
+  </list-item>
+  <list-item>
+    **Pass 1 assigns an address.**
+
+    It stores the address of `FIRST` in SYMTAB and increases LOCCTR by the instruction size.
+  </list-item>
+  <list-item>
+    **Pass 1 eventually finds VALUE.**
+
+    It stores the address of `VALUE` in SYMTAB, even if it appears later in the source.
+  </list-item>
+  <list-item>
+    **Pass 2 resolves VALUE.**
+
+    It looks up `VALUE` in SYMTAB and determines the correct address or displacement.
+  </list-item>
+  <list-item>
+    **The encoder generates machine code.**
+
+    It combines the opcode, addressing flags, and displacement into the final instruction bytes.
+  </list-item>
+</list>
+
+That's how the different components cooperate.
+
+---
+
+# Part 5: What is still left to build?
+
+This is where your actual assembler development becomes more involved.
+
+Here's our roadmap based on the course requirements.
+
+<box border radius="lg" padding={3} gap={3}>
+  <title size="lg">Your project progress</title>
+  <box gap={1}>
+    <row align="center" justify="between">
+      **Project setup**
+      <badge color="success">Done</badge>
+    </row>
+    <text color="secondary" size="sm">GitHub repository, Antigravity connection and `.gitignore` pushed.</text>
+  </box>
+  <divider color="subtle"/>
+  <box gap={1}>
+    <row align="center" justify="between">
+      **OPTAB and register table**
+      <badge color="success">Added</badge>
+    </row>
+    <text color="secondary" size="sm">Instruction and register information.</text>
+  </box>
+  <divider color="subtle"/>
+  <box gap={1}>
+    <row align="center" justify="between">
+      **Directive definitions**
+      <badge color="success">Prepared</badge>
+    </row>
+    <text color="secondary" size="sm">The nine required directive names and their intended roles.</text>
+  </box>
+  <divider color="subtle"/>
+  <box gap={1}>
+    <row align="center" justify="between">
+      **Source parser**
+      <badge color="info">Under development / needs verification</badge>
+    </row>
+    <text color="secondary" size="sm">Separating assembly lines into labels, operations and operands.</text>
+  </box>
+  <divider color="subtle"/>
+  <box gap={1}>
+    **Pass 1**
+    <badge color="secondary">Upcoming</badge>
+    <text color="secondary" size="sm">LOCCTR, SYMTAB, LITTAB, address assignment and program length.</text>
+  </box>
+  <divider color="subtle"/>
+  <box gap={1}>
+    **Pass 2**
+    <badge color="secondary">Upcoming</badge>
+    <text color="secondary" size="sm">Instruction encoding, addressing modes and expression handling.</text>
+  </box>
+  <divider color="subtle"/>
+  <box gap={1}>
+    **Object program generation**
+    <badge color="secondary">Upcoming</badge>
+    <text color="secondary" size="sm">Header, Text, Modification and End records.</text>
+  </box>
+  <divider color="subtle"/>
+  <box gap={1}>
+    **Final testing and submission**
+    <badge color="secondary">Upcoming</badge>
+    <text color="secondary" size="sm">Test files, diagnostics, screenshots and README.</text>
+  </box>
+</box>
+
+# Part 6: What are the important concepts you need to know for the next stages?
+
+Before we implement Pass 1, there are three important tables and concepts you should understand.
+
+## A. LOCCTR — Location Counter
+
+LOCCTR tracks the next available memory address.
+
+Example:
+
+| Operation | Current address | Next address |
+|---|---:|---:|
+| Start | 1000 | 1000 |
+| LDA | 1000 | 1003 |
+| ADD | 1003 | 1006 |
+| WORD | 1006 | 1009 |
+| RESW 2 | 1009 | 100F |
+
+All addresses are hexadecimal.
+
+It changes according to the size of each instruction or directive.
+
+## B. SYMTAB — Symbol Table
+
+SYMTAB stores labels and their memory addresses.
+
+Example:
+
+| Label | Address |
+|---|---:|
+| FIRST | 1000 |
+| VALUE | 1009 |
+| FIVE | 100C |
+| RESULT | 100F |
+
+This allows Pass 2 to find the address of any label referenced by an instruction.
+
+## C. LITTAB — Literal Table
+
+LITTAB stores literals and their assigned addresses.
+
+For example:
+
+```asm
+        LDA =C'EOF'
+        LTORG
+```
+
+The literal `=C'EOF'` needs three bytes of memory.
+
+LITTAB tracks the literal, its value, its size, and eventually its assigned address.
+
+These three concepts are central to Pass 1.
+
+---
+
+# Part 7: What happens next in Antigravity?
+
+Our next major implementation stage is **Pass 1**.
+
+But before we begin, I want you to understand its purpose:
+
+Pass 1 reads the parsed assembly statements and:
+
+1. Initializes LOCCTR using START.
+2. Assigns addresses to statements.
+3. Uses OPTAB to determine instruction sizes.
+4. Adds labels to SYMTAB.
+5. Processes BYTE, WORD, RESB and RESW.
+6. Tracks literals in LITTAB.
+7. Allocates literals at LTORG and END.
+8. Handles BASE and NOBASE information for later use.
+9. Calculates the final program length.
+10. Preserves the information needed by Pass 2.
+
+It does not generate the final machine instructions.
+
+<FileCite ref_id="turn1file7"/>
+
+---
+
+# Part 8: Check whether you understand the project
+
+Try these questions. They will help us identify anything we should explain again before Pass 1.
+
+{@body const qs=[{q:"What is the main responsibility of OPTAB?",o:["Store memory addresses of labels","Store instruction opcodes and formats","Generate object files","Store literals"],a:1,e:"OPTAB provides instruction information, including opcodes and formats."},{q:"Why do we need a parser?",o:["To generate machine code","To assign memory addresses","To separate source lines into structured fields","To create GitHub commits"],a:2,e:"The parser separates labels, operations, operands and other source information."},{q:"Which table stores labels and their addresses?",o:["OPTAB","LITTAB","SYMTAB","Register Table"],a:2,e:"SYMTAB maps symbols to their memory addresses."},{q:"Does RESW 3 generate three bytes of object code?",o:["Yes","No, it reserves nine bytes without initialized object bytes"],a:1,e:"Three words occupy nine bytes, but RESW doesn't generate initialized data bytes."},{q:"What is the main purpose of Pass 2?",o:["Parse source code","Generate machine code and object records","Create the register table","Set the starting address"],a:1,e:"Pass 2 resolves references and generates machine/object code."}]}
+{@body const [ans,setAns]=DIL.useState({})}
+{@body const [checked,setChecked]=DIL.useState(false)}
+<box border radius="lg" padding={3} gap={3}>
+  <row justify="between" align="center">
+    **Project understanding quiz**
+    <badge color="info">5 questions</badge>
+  </row>
+  {#each qs as q,i}
+    <box gap={2}>
+      **{i+1}. {q.q}**
+      <radio-group direction="col" value={ans[i]===undefined?"":String(ans[i])} onChange={v=>{setAns(p=>({...p,[i]:Number(v)}));setChecked(false);}}>
+        {#each q.o as opt,j}
+          <radio value={String(j)}>{opt}</radio>
+        {/each}
+      </radio-group>
+      {#if checked}
+        <box background="surface-secondary" radius="md" padding={2} gap={1}>
+          <text weight="medium" color={ans[i]===q.a?"success":"danger"} size="sm">{ans[i]===q.a?"Correct!":"Correct answer: "+q.o[q.a]}</text>
+          <text size="sm">{q.e}</text>
+        </box>
+      {/if}
+    </box>
+    {#if i!==4}
+      <divider color="subtle"/>
+    {/if}
+  {/each}
+  <button block disabled={Object.keys(ans).length!==5} onClick={()=>setChecked(true)}>Check my answers</button>
+  {#if checked}
+    <title textAlign="center" color="success" size="xl">{qs.filter((q,i)=>ans[i]===q.a).length} / 5 correct</title>
+  {/if}
+</box>
+
+**My recommendation:** Before starting Pass 1, send me a screenshot of your actual `src` folder or paste its filenames. That way I can explain your real implementation file by file instead of assuming Antigravity created everything exactly as planned.
+
+When the main code is finished, we'll also do the massive recap you requested: architecture, every file, every important function, the complete execution flow, sample programs, debugging, and potential viva questions. <MemoryCite />
+
+----------------------------------------
+
+User:
+ok the parser part is done
+
+----------------------------------------
+
+Assistant:
+Excellent! 🎉 You've now completed another important building block of your SIC/XE assembler.
+
+The next major stage is **Pass 1**. This is where your assembler starts assigning actual memory addresses to the assembly program.
+
+Before asking Antigravity to implement it, let's understand what we're about to build.
+
+# Next stage: Pass 1
+
+## 1. What will Pass 1 do?
+
+Pass 1 reads the structured lines produced by your parser and:
+
+1. Initializes the Location Counter (LOCCTR).
+2. Assigns an address to every statement.
+3. Checks instruction sizes using OPTAB.
+4. Stores labels and addresses in SYMTAB.
+5. Processes directives such as BYTE, WORD, RESB and RESW.
+6. Tracks literals in LITTAB.
+7. Allocates literals at LTORG and END.
+8. Calculates the final program length.
+9. Saves the information that Pass 2 will need.
+
+## 2. What new components do we need?
+
+Your `src` folder should eventually contain something similar to:
+
+```text
+src/
+├── main.py
+├── optab.py
+├── registers.py
+├── directives.py
+├── parser.py
+├── pass1.py          <-- NEXT
+├── tables.py         <-- SYMTAB and LITTAB
+└── pass2.py
+```
+
+We don't necessarily need to create all these files immediately. First, inspect what you already have to avoid duplicating anything.
+
+## 3. Understand the three important Pass 1 concepts
+
+<box border radius="lg" padding={3} gap={3}>
+  **LOCCTR — Location Counter**
+
+  Tracks the next available memory address.
+
+  Example: If LOCCTR is `1000` and the instruction occupies 3 bytes, the next address is `1003`.
+
+  <divider color="subtle"/>
+  **SYMTAB — Symbol Table**
+
+  Stores labels and their addresses.
+
+  Example:
+
+  | Symbol | Address |
+  |---|---|
+  | FIRST | 1000 |
+  | VALUE | 1006 |
+
+  <divider color="subtle"/>
+  **LITTAB — Literal Table**
+
+  Stores constants written as literals, such as `=C'EOF'`, along with their sizes and assigned addresses.
+</box>
+
+## 4. Ask Antigravity to start Pass 1
+
+Paste this prompt into its Agent chat:
+
+<WritingBlock id="49382" variant="chat_message">The source-code parser for my Python SIC/XE assembler is now complete.
+
+I want to start implementing PASS 1.
+
+Before writing code:
+1. Inspect my existing OPTAB, register table, directives, and parser.
+2. Explain how Pass 1 will use these existing components.
+3. Check whether I already have symbol or literal table implementations.
+4. Propose the Pass 1 design without duplicating existing functionality.
+
+After explaining the design, implement Pass 1 with these responsibilities:
+
+- Initialize LOCCTR using START.
+- Assign addresses to parsed statements.
+- Use OPTAB to determine instruction sizes.
+- Handle Format 1, 2, 3, and 4 instruction sizes.
+- Build SYMTAB and detect duplicate labels.
+- Process BYTE, WORD, RESB, and RESW.
+- Track literals in LITTAB.
+- Allocate pending literals at LTORG and END.
+- Track BASE and NOBASE information for later use by Pass 2.
+- Calculate the final program length.
+- Validate invalid directives, operands, and memory overflow.
+- Preserve the intermediate information required by Pass 2.
+
+Important:
+- Do not implement Pass 2.
+- Do not generate machine code or object records yet.
+- Do not rewrite my existing parser or tables.
+- Keep the code understandable for a university student.
+
+Create developmental tests covering normal cases, boundaries, forward references, duplicate labels, literals, and invalid inputs. Run the tests and explain the results.
+
+Do not fabricate test results or commit history.</WritingBlock>
+
+## 5. How do we know Pass 1 is finished?
+
+We'll check that:
+
+- [ ] LOCCTR calculates addresses correctly.
+- [ ] SYMTAB contains all valid labels.
+- [ ] Duplicate labels are rejected.
+- [ ] BYTE and WORD calculate the right sizes.
+- [ ] RESB and RESW reserve the correct space.
+- [ ] Format 1–4 sizes are handled correctly.
+- [ ] Literals are allocated correctly.
+- [ ] LTORG and END handle literal pools.
+- [ ] Program length is correct.
+- [ ] Invalid inputs produce useful errors.
+
+**Important:** Don't commit Pass 1 until you've reviewed the implementation and run its tests. Write a commit message describing the actual work you completed.
+
+When Antigravity finishes, send me its explanation or the `pass1.py` file. We'll review it together before moving to Pass 2.
+
+----------------------------------------
+
+User:
+ok ill take a break
+
+----------------------------------------
+
+Assistant:
+You deserve it! 😂 You've made good progress on your SIC/XE project today.
+
+When you come back, we'll pick up exactly where we stopped: **Pass 1 — LOCCTR, SYMTAB, LITTAB and memory address assignment.**
+
+Enjoy your break, and don't worry about the project for now. You've got this! 💙
+
+----------------------------------------
+
+This file was created with GPTAha Free.
+Upgrade: https://www.gptaha.com/pricing?utm_source=export_watermark

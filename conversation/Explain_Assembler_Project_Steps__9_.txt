@@ -1,0 +1,2439 @@
+Explain Assembler Project Steps (9)
+===================================
+
+ChatGPT:
+Perfect. I've reviewed your current pass1.py. We're exactly where we stopped: the IntermediateRecord literal support is implemented, but instructions do not yet register their literals in LITTAB.
+We'll make that one change now, without touching any other file.
+Step 1 — Register literals when processing instructions
+Find this section near line 350:
+else:
+    # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+    if line.label:
+        try:
+            symtab.insert(line.label, record_locctr, line.line_num)
+        except DuplicateSymbolError as e:
+            errors.append(str(e))
+
+    locctr += inst_size
+
+Replace it with:
+else:
+    # 3. Allocation succeeded: register literal if present
+    try:
+        if line.is_literal:
+            littab.add(line.operand)
+    except ValueError as e:
+        errors.append(
+            f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+        )
+    else:
+        # 4. Insert label exactly once and advance LOCCTR
+        if line.label:
+            try:
+                symtab.insert(line.label, record_locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        locctr += inst_size
+
+Step 2 — Understand what changed
+Suppose the source contains:
+FIRST   LDA =C'EOF'
+SECOND  STA =C'EOF'
+THIRD   LDX =X'05'
+
+Pass 1 should now:
+
+Register =C'EOF' the first time it encounters it.
+Recognize the second occurrence as the same literal, without creating a duplicate.
+Register =X'05' as another literal.
+Advance LOCCTR only by the instruction sizes.
+
+
+  **Expected LITTAB after these instructions**
+
+
+Literal
+Length
+Address
+
+
+
+=C'EOF'
+3
+Not assigned
+
+
+=X'05'
+1
+Not assigned
+
+
+  2 unique literals
+  Addresses remain unassigned because literal allocation at LTORG and END is our next step.
+
+One important detail: if a literal is invalid, the instruction's LOCCTR and label are not allocated by this code. That's intentional.
+Step 3 — Verify
+After making the change, run your existing Pass 1 checks and verify:
+
+Two identical literals produce one LITTAB entry.
+Two different literals produce two entries.
+An invalid instruction does not register a literal.
+LOCCTR advances by instruction size only.
+
+Don't commit yet. We still have the literal allocation step to implement after this.
+Send me the result or your updated pass1.py, and I'll review it before we proceed.
+
+You:
+when i change it it dosent work
+
+ChatGPT:
+No worries. Let's fix it together. Don't keep changing the code randomly.
+The replacement I gave you may not match the exact indentation or structure of your current pass1.py.
+First, I need two things:
+
+What happens when you change it? Do you get a Python error, failing tests, or does the code simply not behave correctly?
+Copy and paste the section of pass1.py from the beginning of the instruction-processing branch through locctr += inst_size.
+
+If you get an error, paste the full traceback too.
+I'll compare it with the actual structure of your code and give you a precise replacement that fits it. We'll modify only pass1.py and leave everything else untouched.
+
+You:
+the code lines get mismatched
+
+ChatGPT:
+Ahh, I understand now. The problem is that when you paste my replacement, the indentation or surrounding code doesn't line up with your existing code.
+Let's avoid replacing entire blocks.
+We'll do a much safer approach:
+
+Keep all your existing code.
+Find the exact instruction-processing section.
+Add only a few lines in the correct location.
+Check the indentation together.
+
+Please upload your current src/pass1.py again (or paste the instruction-processing section).
+I'll give you the exact insertion point and the exact lines to add, without replacing or rearranging your existing code.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable, LiteralEntry
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable, LiteralEntry
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+WORD_MIN = -8_388_608   # Minimum 24-bit signed integer value (-2^23)
+WORD_MAX = 8_388_607    # Maximum 24-bit signed integer value (2^23 - 1)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line or generated literal with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: Optional[ParsedLine] = None
+    literal_entry: Optional[LiteralEntry] = None
+@property
+def is_literal(self) -> bool:
+    """Returns True if this record represents a generated literal constant."""
+    return self.literal_entry is not None
+
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    if self.is_literal:
+        return {
+            "line_num": self.line_num,
+            "locctr": self.locctr,
+            "hex_locctr": self.get_hex_locctr(),
+            "label": "*",
+            "operation": self.literal_entry.name,
+            "operand": None,
+        }
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label if self.parsed_line else None,
+        "operation": self.parsed_line.operation if self.parsed_line else None,
+        "operand": self.parsed_line.operand if self.parsed_line else None,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        start_valid = line.is_valid
+        start_addr_val = 0
+
+        if line.operand:
+            try:
+                parsed_addr = int(line.operand.strip(), 16)
+                if parsed_addr > MAX_ADDR or parsed_addr < 0:
+                    errors.append(
+                        f"Starting address 0x{parsed_addr:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_valid = False
+                else:
+                    start_addr_val = parsed_addr
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_valid = False
+        else:
+            start_addr_val = 0
+
+        if start_valid:
+            start_address = start_addr_val
+            locctr = start_address
+            program_name = line.label
+
+            # Insert program label into SYMTAB at starting address
+            if line.label:
+                try:
+                    symtab.insert(line.label, locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+        else:
+            # Invalid START: do not establish invalid start address, do not insert label into SYMTAB
+            start_address = 0
+            locctr = 0
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+    if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
+        record_locctr = locctr
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        if line.is_valid:
+            size: Optional[int] = None
+
+            if line.base_mnemonic == "BYTE":
+                # BYTE: C'...' or X'...'; relies on parser validation
+                if line.operand:
+                    match = re.fullmatch(r"([CcXx])'(.*)'", line.operand.strip())
+                    if match:
+                        prefix = match.group(1).upper()
+                        content = match.group(2)
+                        if prefix == "C":
+                            if not content.isascii():
+                                errors.append(
+                                    f"Invalid BYTE character constant '{line.operand}' on line {line.line_num}: "
+                                    "contains non-ASCII character(s)."
+                                )
+                            else:
+                                size = len(content)
+                        elif prefix == "X":
+                            size = len(content) // 2
+                    else:
+                        errors.append(
+                            f"Invalid BYTE constant format '{line.operand}' on line {line.line_num}."
+                        )
+                else:
+                    errors.append(f"Missing operand for BYTE directive on line {line.line_num}.")
+
+            elif line.base_mnemonic == "WORD":
+                # WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
+                if line.operand is None:
+                    errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"[+-]?\d+", op_str):
+                        errors.append(
+                            f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                        )
+                    else:
+                        try:
+                            val = int(op_str, 10)
+                            if WORD_MIN <= val <= WORD_MAX:
+                                size = 3
+                            else:
+                                errors.append(
+                                    f"WORD value {val} on line {line.line_num} out of valid range "
+                                    f"({WORD_MIN} through {WORD_MAX})."
+                                )
+                        except ValueError:
+                            errors.append(
+                                f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESB":
+                # RESB: reserves specified bytes; non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESB directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESB count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESW":
+                # RESW: reserves specified words (each 3 bytes); non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESW directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESW count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count * 3
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}."
+                            )
+
+            # If size calculation succeeded:
+            if size is not None:
+                if record_locctr + size > MAX_LOCCTR:
+                    errors.append(
+                        f"Address overflow on line {line.line_num}: "
+                        f"Directive {line.base_mnemonic} of size {size} at 0x{record_locctr:05X} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                else:
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+                    locctr += size
+
+        continue
+
+    # 5. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Keep one intermediate record per instruction line, including invalid instructions
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Only process instruction if line.is_valid is True
+        if line.is_valid:
+            # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # 2. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+                if line.label:
+                    try:
+                        symtab.insert(line.label, record_locctr, line.line_num)
+                    except DuplicateSymbolError as e:
+                        errors.append(str(e))
+
+                locctr += inst_size
+
+    elif not line.is_directive:
+        # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        if not line.errors:
+            errors.append(
+                f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+            )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+Now I can see your exact code. The good news is that your instruction-processing section is clean. We don't need to replace anything.
+We'll add a small block in one precise location.
+1. Find this exact section
+At the bottom of your instruction-processing branch, you currently have:
+else:
+    # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+    if line.label:
+        try:
+            symtab.insert(line.label, record_locctr, line.line_num)
+        except DuplicateSymbolError as e:
+            errors.append(str(e))
+
+    locctr += inst_size
+
+2. Replace only that section
+Use this version:
+else:
+    # 3. Allocation succeeded: register literal if present
+    literal_valid = True
+
+    if line.is_literal:
+        try:
+            littab.add(line.operand)
+        except ValueError as e:
+            errors.append(
+                f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+            )
+            literal_valid = False
+
+    if literal_valid:
+        # 4. Insert label exactly once and advance LOCCTR
+        if line.label:
+            try:
+                symtab.insert(line.label, record_locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        locctr += inst_size
+
+3. Why this version?
+We added three things:
+
+literal_valid tracks whether the literal was accepted.
+littab.add(line.operand) registers the literal.
+If the literal is invalid, we don't insert its label or advance LOCCTR.
+
+Everything else stays in its original position.
+4. Test it
+Save the file and run:
+python -m py_compile src/pass1.py
+
+Then run your existing Pass 1 checks.
+No other files need changing
+Send me the result before we move on to LTORG and END literal allocation.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable, LiteralEntry
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable, LiteralEntry
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+WORD_MIN = -8_388_608   # Minimum 24-bit signed integer value (-2^23)
+WORD_MAX = 8_388_607    # Maximum 24-bit signed integer value (2^23 - 1)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line or generated literal with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: Optional[ParsedLine] = None
+    literal_entry: Optional[LiteralEntry] = None
+@property
+def is_literal(self) -> bool:
+    """Returns True if this record represents a generated literal constant."""
+    return self.literal_entry is not None
+
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    if self.is_literal:
+        return {
+            "line_num": self.line_num,
+            "locctr": self.locctr,
+            "hex_locctr": self.get_hex_locctr(),
+            "label": "*",
+            "operation": self.literal_entry.name,
+            "operand": None,
+        }
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label if self.parsed_line else None,
+        "operation": self.parsed_line.operation if self.parsed_line else None,
+        "operand": self.parsed_line.operand if self.parsed_line else None,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        start_valid = line.is_valid
+        start_addr_val = 0
+
+        if line.operand:
+            try:
+                parsed_addr = int(line.operand.strip(), 16)
+                if parsed_addr > MAX_ADDR or parsed_addr < 0:
+                    errors.append(
+                        f"Starting address 0x{parsed_addr:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_valid = False
+                else:
+                    start_addr_val = parsed_addr
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_valid = False
+        else:
+            start_addr_val = 0
+
+        if start_valid:
+            start_address = start_addr_val
+            locctr = start_address
+            program_name = line.label
+
+            # Insert program label into SYMTAB at starting address
+            if line.label:
+                try:
+                    symtab.insert(line.label, locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+        else:
+            # Invalid START: do not establish invalid start address, do not insert label into SYMTAB
+            start_address = 0
+            locctr = 0
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+    if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
+        record_locctr = locctr
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        if line.is_valid:
+            size: Optional[int] = None
+
+            if line.base_mnemonic == "BYTE":
+                # BYTE: C'...' or X'...'; relies on parser validation
+                if line.operand:
+                    match = re.fullmatch(r"([CcXx])'(.*)'", line.operand.strip())
+                    if match:
+                        prefix = match.group(1).upper()
+                        content = match.group(2)
+                        if prefix == "C":
+                            if not content.isascii():
+                                errors.append(
+                                    f"Invalid BYTE character constant '{line.operand}' on line {line.line_num}: "
+                                    "contains non-ASCII character(s)."
+                                )
+                            else:
+                                size = len(content)
+                        elif prefix == "X":
+                            size = len(content) // 2
+                    else:
+                        errors.append(
+                            f"Invalid BYTE constant format '{line.operand}' on line {line.line_num}."
+                        )
+                else:
+                    errors.append(f"Missing operand for BYTE directive on line {line.line_num}.")
+
+            elif line.base_mnemonic == "WORD":
+                # WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
+                if line.operand is None:
+                    errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"[+-]?\d+", op_str):
+                        errors.append(
+                            f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                        )
+                    else:
+                        try:
+                            val = int(op_str, 10)
+                            if WORD_MIN <= val <= WORD_MAX:
+                                size = 3
+                            else:
+                                errors.append(
+                                    f"WORD value {val} on line {line.line_num} out of valid range "
+                                    f"({WORD_MIN} through {WORD_MAX})."
+                                )
+                        except ValueError:
+                            errors.append(
+                                f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESB":
+                # RESB: reserves specified bytes; non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESB directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESB count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESW":
+                # RESW: reserves specified words (each 3 bytes); non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESW directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESW count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count * 3
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}."
+                            )
+
+            # If size calculation succeeded:
+            if size is not None:
+                if record_locctr + size > MAX_LOCCTR:
+                    errors.append(
+                        f"Address overflow on line {line.line_num}: "
+                        f"Directive {line.base_mnemonic} of size {size} at 0x{record_locctr:05X} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                else:
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+                    locctr += size
+
+        continue
+
+    # 5. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Keep one intermediate record per instruction line, including invalid instructions
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Only process instruction if line.is_valid is True
+        if line.is_valid:
+            # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # 2. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+                literal_valid = True
+                if line.label:
+                    try:
+                        symtab.insert(line.label, record_locctr, line.line_num)
+                    except DuplicateSymbolError as e:
+                        errors.append(str(e))
+                try:
+                    littab.add(line.operand)
+                except ValueError as e:
+                    errors.append(
+                         f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+        )
+         literal_valid = False
+
+
+         if literal_valid:
+            # 4. Insert label exactly once and advance LOCCTR
+            if line.label:
+                try:
+                    symtab.insert(line.label, record_locctr, line.line_num)
+                     except DuplicateSymbolError as e:
+                        errors.append(str(e))
+                locctr += inst_size
+
+    elif not line.is_directive:
+        # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        if not line.errors:
+            errors.append(
+                f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+            )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+I found the problem. Your code got misaligned because the new lines were inserted in the wrong order, and some indentation levels are broken.
+There are also two logic problems:
+
+You're inserting the label into SYMTAB twice.
+littab.add(line.operand) is being called for every instruction, even instructions that don't use literals.
+
+Let's fix this without touching the rest of pass1.py.
+Replace only the else: block under the address-overflow check
+Find this part:
+if record_locctr + inst_size > MAX_LOCCTR:
+    errors.append(
+        f"Address overflow on line {line.line_num}: "
+        f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+    )
+else:
+
+Replace everything from that else: down to just before:
+elif not line.is_directive:
+
+with this correctly indented block:
+else:
+    # 3. Allocation succeeded: register literal if present
+    literal_valid = True
+
+    if line.is_literal:
+        try:
+            littab.add(line.operand)
+        except ValueError as e:
+            errors.append(
+                f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+            )
+            literal_valid = False
+
+    if literal_valid:
+        # 4. Insert label exactly once and advance LOCCTR
+        if line.label:
+            try:
+                symtab.insert(line.label, record_locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        locctr += inst_size
+
+Pay attention: else: must line up with if record_locctr + inst_size > MAX_LOCCTR:. The contents inside it must be indented by four spaces.
+Then check
+Run:
+python -m py_compile src/pass1.py
+
+If it succeeds, run your existing Pass 1 tests.
+Don't move on to literal allocation yet. First let's make sure this part works correctly.
+
+You:
+im confused
+
+ChatGPT:
+That's okay, bro. Let's slow down. You don't need to understand or fix everything at once.
+I made this confusing by giving you a replacement block instead of guiding you through the changes.
+Here's what we're going to do
+Your original code was working. We only want to add the ability to register literals.
+For now:
+
+Don't change anything else.
+Find this line in your code:
+
+# 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+
+
+Delete the entire instruction-processing section starting at that comment and ending at:
+
+locctr += inst_size
+
+
+I'll give you the correct replacement once we establish exactly where you are.
+
+One question: Have you already saved the broken version you pasted, or can you undo your changes and return to the original working version?
+We'll take it one step at a time.
+
+You:
+🖼️ [Uploaded image: image(2).png — PNG, 55 KB]
+
+ChatGPT:
+Okay, I can see exactly what's wrong. Don't worry—we're very close. You have two small indentation/placement problems, not a problem with the whole file.
+Problem 1: The label is being inserted twice
+In your screenshot, line 353 still contains:
+if line.label:
+
+That's the original label-insertion code. You also have another label-insertion block at line 369.
+Delete the first label-insertion block, from if line.label: through its except DuplicateSymbolError block (approximately lines 353–357).
+Keep the second one at line 369.
+Problem 2: Line 364
+Currently, it looks like this:
+) literal_valid = False
+
+It must be two separate lines, like this:
+            )
+            literal_valid = False
+
+Your final section should look exactly like this
+Replace the contents of the else: block with this:
+                else:
+                    literal_valid = True
+
+                    if line.is_literal:
+                        try:
+                            littab.add(line.operand)
+                        except ValueError as e:
+                            errors.append(
+                                f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+                            )
+                            literal_valid = False
+
+                    if literal_valid:
+                        if line.label:
+                            try:
+                                symtab.insert(line.label, record_locctr, line.line_num)
+                            except DuplicateSymbolError as e:
+                                errors.append(str(e))
+
+                        locctr += inst_size
+
+Now save and run
+python -m py_compile src/pass1.py
+
+Expected result No syntax errors.
+Don't change anything else. Send me a screenshot after you make these corrections, and we'll check it together.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable, LiteralEntry
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable, LiteralEntry
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+WORD_MIN = -8_388_608   # Minimum 24-bit signed integer value (-2^23)
+WORD_MAX = 8_388_607    # Maximum 24-bit signed integer value (2^23 - 1)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line or generated literal with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: Optional[ParsedLine] = None
+    literal_entry: Optional[LiteralEntry] = None
+@property
+def is_literal(self) -> bool:
+    """Returns True if this record represents a generated literal constant."""
+    return self.literal_entry is not None
+
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    if self.is_literal:
+        return {
+            "line_num": self.line_num,
+            "locctr": self.locctr,
+            "hex_locctr": self.get_hex_locctr(),
+            "label": "*",
+            "operation": self.literal_entry.name,
+            "operand": None,
+        }
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label if self.parsed_line else None,
+        "operation": self.parsed_line.operation if self.parsed_line else None,
+        "operand": self.parsed_line.operand if self.parsed_line else None,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        start_valid = line.is_valid
+        start_addr_val = 0
+
+        if line.operand:
+            try:
+                parsed_addr = int(line.operand.strip(), 16)
+                if parsed_addr > MAX_ADDR or parsed_addr < 0:
+                    errors.append(
+                        f"Starting address 0x{parsed_addr:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_valid = False
+                else:
+                    start_addr_val = parsed_addr
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_valid = False
+        else:
+            start_addr_val = 0
+
+        if start_valid:
+            start_address = start_addr_val
+            locctr = start_address
+            program_name = line.label
+
+            # Insert program label into SYMTAB at starting address
+            if line.label:
+                try:
+                    symtab.insert(line.label, locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+        else:
+            # Invalid START: do not establish invalid start address, do not insert label into SYMTAB
+            start_address = 0
+            locctr = 0
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+    if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
+        record_locctr = locctr
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        if line.is_valid:
+            size: Optional[int] = None
+
+            if line.base_mnemonic == "BYTE":
+                # BYTE: C'...' or X'...'; relies on parser validation
+                if line.operand:
+                    match = re.fullmatch(r"([CcXx])'(.*)'", line.operand.strip())
+                    if match:
+                        prefix = match.group(1).upper()
+                        content = match.group(2)
+                        if prefix == "C":
+                            if not content.isascii():
+                                errors.append(
+                                    f"Invalid BYTE character constant '{line.operand}' on line {line.line_num}: "
+                                    "contains non-ASCII character(s)."
+                                )
+                            else:
+                                size = len(content)
+                        elif prefix == "X":
+                            size = len(content) // 2
+                    else:
+                        errors.append(
+                            f"Invalid BYTE constant format '{line.operand}' on line {line.line_num}."
+                        )
+                else:
+                    errors.append(f"Missing operand for BYTE directive on line {line.line_num}.")
+
+            elif line.base_mnemonic == "WORD":
+                # WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
+                if line.operand is None:
+                    errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"[+-]?\d+", op_str):
+                        errors.append(
+                            f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                        )
+                    else:
+                        try:
+                            val = int(op_str, 10)
+                            if WORD_MIN <= val <= WORD_MAX:
+                                size = 3
+                            else:
+                                errors.append(
+                                    f"WORD value {val} on line {line.line_num} out of valid range "
+                                    f"({WORD_MIN} through {WORD_MAX})."
+                                )
+                        except ValueError:
+                            errors.append(
+                                f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESB":
+                # RESB: reserves specified bytes; non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESB directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESB count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESW":
+                # RESW: reserves specified words (each 3 bytes); non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESW directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESW count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count * 3
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}."
+                            )
+
+            # If size calculation succeeded:
+            if size is not None:
+                if record_locctr + size > MAX_LOCCTR:
+                    errors.append(
+                        f"Address overflow on line {line.line_num}: "
+                        f"Directive {line.base_mnemonic} of size {size} at 0x{record_locctr:05X} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                else:
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+                    locctr += size
+
+        continue
+
+    # 5. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Keep one intermediate record per instruction line, including invalid instructions
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Only process instruction if line.is_valid is True
+        if line.is_valid:
+            # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # 2. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+                               else:
+                literal_valid = True
+
+                if line.is_literal:
+                    try:
+                        littab.add(line.operand)
+                    except ValueError as e:
+                        errors.append(
+                            f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+                        )
+                        literal_valid = False
+
+                if literal_valid:
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+
+                    locctr += inst_size
+
+    elif not line.is_directive:
+        # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        if not line.errors:
+            errors.append(
+                f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+            )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+I can see the issue now. You're accidentally keeping the original else: and adding a second else: underneath it.
+You currently have two else: statements at the same level. That's incorrect Python syntax.
+Let's fix this once, carefully.
+1. Find this comment
+# 2. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+
+2. Select and replace everything from that comment down to:
+locctr += inst_size
+
+Replace it with this exact code:
+                # 2. Check for address overflow
+                if record_locctr + inst_size > MAX_LOCCTR:
+                    errors.append(
+                        f"Address overflow on line {line.line_num}: "
+                        f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                else:
+                    # 3. Register literal if the instruction uses one
+                    literal_valid = True
+
+                    if line.is_literal:
+                        try:
+                            littab.add(line.operand)
+                        except ValueError as e:
+                            errors.append(
+                                f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+                            )
+                            literal_valid = False
+
+                    # 4. Insert label and advance LOCCTR
+                    if literal_valid:
+                        if line.label:
+                            try:
+                                symtab.insert(line.label, record_locctr, line.line_num)
+                            except DuplicateSymbolError as e:
+                                errors.append(str(e))
+
+                        locctr += inst_size
+
+3. What the structure should look like
+
+One if checks address overflow.
+One else handles successful allocation.
+Inside that else, we register the literal if present.
+Then we insert the label once and advance LOCCTR.
+
+4. Verify
+Save the file and run:
+python -m py_compile src/pass1.py
+
+If it runs without output, Python found no syntax errors.
+Don't worry about the rest of the assembler right now. Let's get this one section working first.
+
+You:
+i removed the else
+
+ChatGPT:
+Okay! That's fine. But we need to make sure you removed the extra else:, not the original one that handles successful allocation.
+The structure must be:
+if record_locctr + inst_size > MAX_LOCCTR:
+    errors.append(...)
+else:
+    literal_valid = True
+
+    if line.is_literal:
+        try:
+            littab.add(line.operand)
+        except ValueError as e:
+            errors.append(
+                f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+            )
+            literal_valid = False
+
+    if literal_valid:
+        if line.label:
+            try:
+                symtab.insert(line.label, record_locctr, line.line_num)
+            except DuplicateSymbolError as e:
+                errors.append(str(e))
+
+        locctr += inst_size
+
+Please send me a screenshot of lines 340–380 now. I'll check the indentation before you run anything.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable, LiteralEntry
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable, LiteralEntry
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+WORD_MIN = -8_388_608   # Minimum 24-bit signed integer value (-2^23)
+WORD_MAX = 8_388_607    # Maximum 24-bit signed integer value (2^23 - 1)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line or generated literal with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: Optional[ParsedLine] = None
+    literal_entry: Optional[LiteralEntry] = None
+@property
+def is_literal(self) -> bool:
+    """Returns True if this record represents a generated literal constant."""
+    return self.literal_entry is not None
+
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    if self.is_literal:
+        return {
+            "line_num": self.line_num,
+            "locctr": self.locctr,
+            "hex_locctr": self.get_hex_locctr(),
+            "label": "*",
+            "operation": self.literal_entry.name,
+            "operand": None,
+        }
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label if self.parsed_line else None,
+        "operation": self.parsed_line.operation if self.parsed_line else None,
+        "operand": self.parsed_line.operand if self.parsed_line else None,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        start_valid = line.is_valid
+        start_addr_val = 0
+
+        if line.operand:
+            try:
+                parsed_addr = int(line.operand.strip(), 16)
+                if parsed_addr > MAX_ADDR or parsed_addr < 0:
+                    errors.append(
+                        f"Starting address 0x{parsed_addr:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_valid = False
+                else:
+                    start_addr_val = parsed_addr
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_valid = False
+        else:
+            start_addr_val = 0
+
+        if start_valid:
+            start_address = start_addr_val
+            locctr = start_address
+            program_name = line.label
+
+            # Insert program label into SYMTAB at starting address
+            if line.label:
+                try:
+                    symtab.insert(line.label, locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+        else:
+            # Invalid START: do not establish invalid start address, do not insert label into SYMTAB
+            start_address = 0
+            locctr = 0
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+    if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
+        record_locctr = locctr
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        if line.is_valid:
+            size: Optional[int] = None
+
+            if line.base_mnemonic == "BYTE":
+                # BYTE: C'...' or X'...'; relies on parser validation
+                if line.operand:
+                    match = re.fullmatch(r"([CcXx])'(.*)'", line.operand.strip())
+                    if match:
+                        prefix = match.group(1).upper()
+                        content = match.group(2)
+                        if prefix == "C":
+                            if not content.isascii():
+                                errors.append(
+                                    f"Invalid BYTE character constant '{line.operand}' on line {line.line_num}: "
+                                    "contains non-ASCII character(s)."
+                                )
+                            else:
+                                size = len(content)
+                        elif prefix == "X":
+                            size = len(content) // 2
+                    else:
+                        errors.append(
+                            f"Invalid BYTE constant format '{line.operand}' on line {line.line_num}."
+                        )
+                else:
+                    errors.append(f"Missing operand for BYTE directive on line {line.line_num}.")
+
+            elif line.base_mnemonic == "WORD":
+                # WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
+                if line.operand is None:
+                    errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"[+-]?\d+", op_str):
+                        errors.append(
+                            f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                        )
+                    else:
+                        try:
+                            val = int(op_str, 10)
+                            if WORD_MIN <= val <= WORD_MAX:
+                                size = 3
+                            else:
+                                errors.append(
+                                    f"WORD value {val} on line {line.line_num} out of valid range "
+                                    f"({WORD_MIN} through {WORD_MAX})."
+                                )
+                        except ValueError:
+                            errors.append(
+                                f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESB":
+                # RESB: reserves specified bytes; non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESB directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESB count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESW":
+                # RESW: reserves specified words (each 3 bytes); non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESW directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESW count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count * 3
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}."
+                            )
+
+            # If size calculation succeeded:
+            if size is not None:
+                if record_locctr + size > MAX_LOCCTR:
+                    errors.append(
+                        f"Address overflow on line {line.line_num}: "
+                        f"Directive {line.base_mnemonic} of size {size} at 0x{record_locctr:05X} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                else:
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+                    locctr += size
+
+        continue
+
+    # 5. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Keep one intermediate record per instruction line, including invalid instructions
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Only process instruction if line.is_valid is True
+        if line.is_valid:
+            # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            # 2. Check for address overflow; report error and skip label insertion / LOCCTR advancement
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                # 3. Allocation succeeded: insert label exactly once and advance LOCCTR
+                               
+                literal_valid = True
+
+                if line.is_literal:
+                    try:
+                        littab.add(line.operand)
+                    except ValueError as e:
+                        errors.append(
+                            f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+                        )
+                        literal_valid = False
+
+                if literal_valid:
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+
+                    locctr += inst_size
+
+    elif not line.is_directive:
+        # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        if not line.errors:
+            errors.append(
+                f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+            )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+We're almost there. I checked your latest version carefully.
+The logic is now correct, but there's one remaining thing to fix: the indentation of literal_valid = True.
+It must line up with the comment immediately above it, inside the original else:.
+Your instruction section should look exactly like this:
+Replace only the section starting at # 2. Check for address overflow with:
+                # 2. Check for address overflow
+                if record_locctr + inst_size > MAX_LOCCTR:
+                    errors.append(
+                        f"Address overflow on line {line.line_num}: "
+                        f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                else:
+                    # 3. Register literal if the instruction uses one
+                    literal_valid = True
+
+                    if line.is_literal:
+                        try:
+                            littab.add(line.operand)
+                        except ValueError as e:
+                            errors.append(
+                                f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+                            )
+                            literal_valid = False
+
+                    # 4. Insert label and advance LOCCTR
+                    if literal_valid:
+                        if line.label:
+                            try:
+                                symtab.insert(line.label, record_locctr, line.line_num)
+                            except DuplicateSymbolError as e:
+                                errors.append(str(e))
+
+                        locctr += inst_size
+
+Then do this
+Run:
+python -m py_compile src/pass1.py
+
+If there's no output, the syntax check passed.
+Don't worry about understanding every indentation level right now. The important distinction is that literal_valid, if line.is_literal, and if literal_valid all belong inside the original overflow-checking else:.
+We'll verify the behavior before moving to the next step.
+
+You:
+"""
+pass1.py - SIC/XE Assembler Pass 1 (Stage 1)
+This module implements the first pass of the SIC/XE two-pass assembler.
+Key Responsibilities in Stage 1:
+
+Processes the START directive to set program name and initial LOCCTR (in hex).
+Defaults starting address to 0 if START is omitted.
+Assigns memory addresses to instructions based on OPTAB size:
+Format 1: 1 byte (e.g. FIX, FLOAT, NORM)
+Format 2: 2 bytes (e.g. CLEAR, COMPR, TIXR)
+Format 3: 3 bytes (e.g. LDA, STA, RSUB)
+Format 4: 4 bytes (when is_extended is True, e.g. +JSUB)
+
+
+Inserts labels into the Symbol Table (SYMTAB) and records duplicate errors.
+Generates IntermediateRecord objects pairing each active line with its LOCCTR.
+Processes the END directive and computes the total program length.
+Skips comments and empty lines.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional, List, Dict, Any
+try:
+    from src.parser import ParsedLine
+    from src.optable import OPTAB
+    from src.symtab import SymbolTable, DuplicateSymbolError
+    from src.littab import LiteralTable, LiteralEntry
+except ImportError:
+    from parser import ParsedLine
+    from optable import OPTAB
+    from symtab import SymbolTable, DuplicateSymbolError
+    from littab import LiteralTable, LiteralEntry
+MAX_ADDR = 0xFFFFF      # Maximum valid SIC/XE byte address (20-bit address: 1,048,575)
+MAX_LOCCTR = 0x100000   # Maximum value LOCCTR can reach (when last allocated byte is 0xFFFFF)
+WORD_MIN = -8_388_608   # Minimum 24-bit signed integer value (-2^23)
+WORD_MAX = 8_388_607    # Maximum 24-bit signed integer value (2^23 - 1)
+@dataclass
+class IntermediateRecord:
+    """
+    Represents an annotated source line or generated literal with its assigned memory address (LOCCTR).
+    """
+    line_num: int
+    locctr: int
+    parsed_line: Optional[ParsedLine] = None
+    literal_entry: Optional[LiteralEntry] = None
+@property
+def is_literal(self) -> bool:
+    """Returns True if this record represents a generated literal constant."""
+    return self.literal_entry is not None
+
+def get_hex_locctr(self, width: int = 5) -> str:
+    """Returns the assigned address formatted as an uppercase hexadecimal string."""
+    return f"{self.locctr:0{width}X}"
+
+def to_dict(self) -> Dict[str, Any]:
+    """Convenience dictionary representation for debugging."""
+    if self.is_literal:
+        return {
+            "line_num": self.line_num,
+            "locctr": self.locctr,
+            "hex_locctr": self.get_hex_locctr(),
+            "label": "*",
+            "operation": self.literal_entry.name,
+            "operand": None,
+        }
+    return {
+        "line_num": self.line_num,
+        "locctr": self.locctr,
+        "hex_locctr": self.get_hex_locctr(),
+        "label": self.parsed_line.label if self.parsed_line else None,
+        "operation": self.parsed_line.operation if self.parsed_line else None,
+        "operand": self.parsed_line.operand if self.parsed_line else None,
+    }
+
+@dataclass
+class Pass1Result:
+    """
+    Structured result returned by Pass 1 of the assembler.
+    """
+    symtab: SymbolTable
+    littab: LiteralTable
+    intermediate_records: List[IntermediateRecord]
+    program_name: Optional[str] = None
+    start_address: int = 0
+    program_length: int = 0
+    errors: List[str] = field(default_factory=list)
+@property
+def is_success(self) -> bool:
+    """True if Pass 1 completed without syntax, symbol, or allocation errors."""
+    return len(self.errors) == 0
+
+def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
+    """
+    Executes Pass 1 on a list of parsed source lines.
+Args:
+    parsed_lines: List of ParsedLine objects produced by parser.parse_source().
+
+Returns:
+    Pass1Result containing SYMTAB, LITTAB, intermediate records, and program length.
+"""
+symtab = SymbolTable()
+littab = LiteralTable()
+intermediate_records: List[IntermediateRecord] = []
+errors: List[str] = []
+
+locctr = 0
+start_address = 0
+program_name: Optional[str] = None
+ended = False
+has_start_directive = False
+seen_ordinary_statement = False
+
+for line in parsed_lines:
+    # 1. Skip comments and blank lines
+    if line.is_empty or line.is_comment:
+        continue
+
+    # Carry forward any syntactic errors detected during parsing
+    if not line.is_valid:
+        errors.extend(line.errors)
+
+    # Flag any statements appearing after END
+    if ended:
+        errors.append(f"Unexpected statement after END directive on line {line.line_num}.")
+        continue
+
+    # 2. Handle START directive
+    if line.is_directive and line.base_mnemonic == "START":
+        if has_start_directive:
+            errors.append(f"Duplicate START directive on line {line.line_num}.")
+            continue
+        if seen_ordinary_statement:
+            errors.append(
+                f"START directive on line {line.line_num} must appear before ordinary program statements."
+            )
+            continue
+
+        has_start_directive = True
+        start_valid = line.is_valid
+        start_addr_val = 0
+
+        if line.operand:
+            try:
+                parsed_addr = int(line.operand.strip(), 16)
+                if parsed_addr > MAX_ADDR or parsed_addr < 0:
+                    errors.append(
+                        f"Starting address 0x{parsed_addr:X} on line {line.line_num} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                    start_valid = False
+                else:
+                    start_addr_val = parsed_addr
+            except ValueError:
+                errors.append(
+                    f"Invalid starting address '{line.operand}' on line {line.line_num}."
+                )
+                start_valid = False
+        else:
+            start_addr_val = 0
+
+        if start_valid:
+            start_address = start_addr_val
+            locctr = start_address
+            program_name = line.label
+
+            # Insert program label into SYMTAB at starting address
+            if line.label:
+                try:
+                    symtab.insert(line.label, locctr, line.line_num)
+                except DuplicateSymbolError as e:
+                    errors.append(str(e))
+        else:
+            # Invalid START: do not establish invalid start address, do not insert label into SYMTAB
+            start_address = 0
+            locctr = 0
+
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # Non-START line encountered
+    seen_ordinary_statement = True
+
+    # 3. Handle END directive
+    if line.is_directive and line.base_mnemonic == "END":
+        ended = True
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        continue
+
+    # 4. Handle Storage & Data Directives: BYTE, WORD, RESB, RESW
+    if line.is_directive and line.base_mnemonic in ("BYTE", "WORD", "RESB", "RESW"):
+        record_locctr = locctr
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        if line.is_valid:
+            size: Optional[int] = None
+
+            if line.base_mnemonic == "BYTE":
+                # BYTE: C'...' or X'...'; relies on parser validation
+                if line.operand:
+                    match = re.fullmatch(r"([CcXx])'(.*)'", line.operand.strip())
+                    if match:
+                        prefix = match.group(1).upper()
+                        content = match.group(2)
+                        if prefix == "C":
+                            if not content.isascii():
+                                errors.append(
+                                    f"Invalid BYTE character constant '{line.operand}' on line {line.line_num}: "
+                                    "contains non-ASCII character(s)."
+                                )
+                            else:
+                                size = len(content)
+                        elif prefix == "X":
+                            size = len(content) // 2
+                    else:
+                        errors.append(
+                            f"Invalid BYTE constant format '{line.operand}' on line {line.line_num}."
+                        )
+                else:
+                    errors.append(f"Missing operand for BYTE directive on line {line.line_num}.")
+
+            elif line.base_mnemonic == "WORD":
+                # WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
+                if line.operand is None:
+                    errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"[+-]?\d+", op_str):
+                        errors.append(
+                            f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                        )
+                    else:
+                        try:
+                            val = int(op_str, 10)
+                            if WORD_MIN <= val <= WORD_MAX:
+                                size = 3
+                            else:
+                                errors.append(
+                                    f"WORD value {val} on line {line.line_num} out of valid range "
+                                    f"({WORD_MIN} through {WORD_MAX})."
+                                )
+                        except ValueError:
+                            errors.append(
+                                f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESB":
+                # RESB: reserves specified bytes; non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESB directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESB count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESB directive on line {line.line_num}."
+                            )
+
+            elif line.base_mnemonic == "RESW":
+                # RESW: reserves specified words (each 3 bytes); non-negative decimal integers only
+                if line.operand is None:
+                    errors.append(f"Missing operand for RESW directive on line {line.line_num}.")
+                else:
+                    op_str = line.operand.strip()
+                    if not re.fullmatch(r"\+?\d+", op_str):
+                        errors.append(
+                            f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}. "
+                            "Expected non-negative decimal integer."
+                        )
+                    else:
+                        try:
+                            count = int(op_str, 10)
+                            if count < 0:
+                                errors.append(
+                                    f"Invalid RESW count {count} on line {line.line_num}. Count must be non-negative."
+                                )
+                            else:
+                                size = count * 3
+                        except ValueError:
+                            errors.append(
+                                f"Invalid operand '{line.operand}' for RESW directive on line {line.line_num}."
+                            )
+
+            # If size calculation succeeded:
+            if size is not None:
+                if record_locctr + size > MAX_LOCCTR:
+                    errors.append(
+                        f"Address overflow on line {line.line_num}: "
+                        f"Directive {line.base_mnemonic} of size {size} at 0x{record_locctr:05X} "
+                        f"exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                    )
+                else:
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+                    locctr += size
+
+        continue
+
+    # 5. Handle Instructions
+    if line.is_instruction:
+        record_locctr = locctr
+
+        # Keep one intermediate record per instruction line, including invalid instructions
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=record_locctr, parsed_line=line)
+        )
+
+        # Only process instruction if line.is_valid is True
+        if line.is_valid:
+            # 1. Determine instruction size: Format 4 is 4 bytes, otherwise OPTAB size (Formats 1, 2, 3)
+            inst_size = 4 if line.is_extended else OPTAB[line.base_mnemonic]["size"]
+
+            
+            # 2. Check for address overflow
+            if record_locctr + inst_size > MAX_LOCCTR:
+                errors.append(
+                    f"Address overflow on line {line.line_num}: "
+                    f"Instruction of size {inst_size} at 0x{record_locctr:05X} exceeds maximum SIC/XE address (0x{MAX_ADDR:05X})."
+                )
+            else:
+                # 3. Register literal if the instruction uses one
+                literal_valid = True
+
+                if line.is_literal:
+                    try:
+                        littab.add(line.operand)
+                    except ValueError as e:
+                        errors.append(
+                            f"Invalid literal '{line.operand}' on line {line.line_num}: {e}"
+                        )
+                        literal_valid = False
+
+                # 4. Insert label and advance LOCCTR
+                if literal_valid:
+                    if line.label:
+                        try:
+                            symtab.insert(line.label, record_locctr, line.line_num)
+                        except DuplicateSymbolError as e:
+                            errors.append(str(e))
+
+                    locctr += inst_size
+
+    elif not line.is_directive:
+        # Unknown-operation branch: record intermediate line; do not duplicate error if parser already supplied one in line.errors
+        intermediate_records.append(
+            IntermediateRecord(line_num=line.line_num, locctr=locctr, parsed_line=line)
+        )
+        if not line.errors:
+            errors.append(
+                f"Unrecognized operation '{line.operation}' on line {line.line_num}."
+            )
+
+# Calculate program length
+program_length = locctr - start_address
+
+return Pass1Result(
+    symtab=symtab,
+    littab=littab,
+    intermediate_records=intermediate_records,
+    program_name=program_name,
+    start_address=start_address,
+    program_length=program_length,
+    errors=errors,
+)
+
+ChatGPT:
+YES! This version is finally structured correctly. 🎉
+I've checked the instruction-processing section carefully.
+What is now correct
+
+Only one else handles successful address allocation.
+littab.add() runs only when line.is_literal is true.
+Invalid literals produce an error.
+Labels are inserted only once.
+LOCCTR advances by the instruction size, not the literal size.
+The indentation is correct.
+
+Code structure looks correct
+Now let's verify it
+Run these commands from your project directory:
+1. Check Python syntax
+python -m py_compile src/pass1.py
+
+2. Run your existing Pass 1 tests
+python -m pytest test/test_pass1.py -v
+
+If both succeed, send me the output.
+Where we are in the project
+We've completed the IntermediateRecord support and now added literal registration to Pass 1.
+Our next task will be literal allocation at LTORG and END. That's where literals finally receive memory addresses and become part of the program length.
+One step at a time. Don't change anything else yet.
+
+You:
+how to run it
+
+ChatGPT:
+Let's run it using the VS Code terminal (or Antigravity terminal).
+Step 1: Open the terminal
+In Antigravity, press:
+`Ctrl + `` (the key below Esc)
+Or select Terminal → New Terminal from the menu.
+Step 2: Make sure you're in the project folder
+Your terminal should be inside your SICXE project directory.
+If you're not sure, type:
+pwd
+
+Step 3: Check the Python syntax
+Copy and run:
+python -m py_compile src/pass1.py
+
+
+No output: Great! The syntax is correct.
+Red error message: Copy it and send it to me.
+
+Step 4: Run the Pass 1 tests
+After Step 3 succeeds, run:
+python -m pytest test/test_pass1.py -v
+
+You should see a summary showing how many tests passed and failed.
+Important Don't run python src/pass1.py directly. This file contains the Pass 1 implementation, not a standalone program.
+Start with Step 3 and tell me what appears in the terminal.
+
+You:
+PS C:\Users\dodoz.gemini\antigravity\scratch\241006327-SICXE> & C:/Users/dodoz/AppData/Local/Python/pythoncore-3.15-64/python.exe c:/Users/dodoz/.gemini/antigravity/scratch/241006327-SICXE/src/pass1.py
+PS C:\Users\dodoz.gemini\antigravity\scratch\241006327-SICXE> python -m py_compile src/pass1.py
+PS C:\Users\dodoz.gemini\antigravity\scratch\241006327-SICXE> python -m pytest test/test_pass1.py -v
+C:\Users\dodoz\AppData\Local\Python\pythoncore-3.15-64\python.exe: No module named pytest
+PS C:\Users\dodoz.gemini\antigravity\scratch\241006327-SICXE>
+
+ChatGPT:
+Good! Your output tells us two things:
+
+python -m py_compile src/pass1.py succeeded. No output means Python found no syntax errors in pass1.py.
+Pytest isn't installed. That's why the test command couldn't run. It doesn't mean your code failed.
+
+Step 1 — Install pytest
+In the same terminal, run:
+python -m pip install pytest
+
+Wait for the installation to finish.
+Step 2 — Run the tests again
+python -m pytest test/test_pass1.py -v
+
+Send me the output, and we'll check whether Pass 1 is working correctly.
+One note: running python src/pass1.py directly produced no output because pass1.py doesn't have a standalone execution section. That's expected; we'll run it through the assembler's main entry point later.
+
+If you want, I can:
+
+Show example usage code snippet for running Pass 1
+Explain typical errors to watch when running Pass 1
+Suggest next steps after running Pass 1 successfully

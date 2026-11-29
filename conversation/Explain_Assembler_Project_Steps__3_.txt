@@ -1,0 +1,1735 @@
+Explain Assembler Project Steps (3)
+===================================
+
+ChatGPT:
+Yes! Your commit should specifically mention the OPTAB update, because that's exactly what you changed.
+I recommend this structure:
+Commit title:
+Expand OPTAB with missing Format 2 instructions
+
+Commit description:
+- Added ADDR, COMPR, DIVR, MULR, RMO, SUBR and TIXR.
+- Defined their correct opcodes, instruction sizes and operand types.
+- Preserved all existing OPTAB entries.
+- Added test_optable.py to verify the new instructions.
+- Verified existing functionality through regression tests.
+
+Files included in this commit:
+
+src/optable.py
+test/test_optable.py
+
+Don't include the upcoming parser fixes in this commit.
+One important thing: write or adapt the final commit message in your own words, as required by your university.
+After committing, push to GitHub, and then we'll tackle the parser bug. 💪
+
+You:
+The Format 2 indexed-addressing false-positive issue in parser.py has been resolved.
+
+1. Root Cause of the Problem
+In SIC/XE:
+
+Format 3 and Format 4 instructions (e.g., LDA BUFFER,X) reference memory addresses and use Register X for indexed addressing (setting the x flag bit).
+Format 2 instructions (e.g., COMPR A, X, RMO S, X, CLEAR X) reference registers exclusively, never memory. Here, X is simply Register number 1, not indexed addressing.
+
+Previously, _analyze_addressing() only looked at the operand string without knowing the instruction's format size. When it saw an operand ending in ,X, it unconditionally set has_index = True and addressing_mode = 'INDEXED'.
+
+2. Changes Made to parser.py
+A. Updated _analyze_addressing() Signature and Logic
+Added the optional parameter inst_size: Optional[int] = None. When inst_size == 2, memory addressing analysis (including the ,X pattern check) is skipped:
+python
+def _analyze_addressing(operand: Optional[str], inst_size: Optional[int] = None) -> tuple[str, bool, bool, List[str]]:
+...
+# Format 2 instructions (size == 2) operate exclusively on registers, never memory.
+# Therefore, a trailing ',X' designates Register X, NOT indexed memory addressing.
+if inst_size == 2:
+if trimmed.startswith("#") or trimmed.startswith("@"):
+            errors.append(f"Format 2 instruction does not support immediate or indirect addressing: '{operand}'")
+if trimmed.startswith("="):
+            errors.append(f"Format 2 instruction does not support literal operands: '{operand}'")
+return "NONE", False, False, errors
+B. Connected OPTAB Size Metadata in parse_line()
+In Step 7 of parse_line(), inst_size is extracted directly from OPTAB[base_mnemonic]["size"] (or 4 if extended +). Then, it is passed into _analyze_addressing(operand, inst_size=inst_size).
+Outcome:
+
+For COMPR A, X: has_index is False, addressing_mode is "NONE", operand is preserved as "A,X", and is_valid is True.
+For CLEAR X / TIXR T: has_index is False, addressing_mode is "NONE".
+For LDA BUFFER,X: inst_size is 3, so has_index remains True and addressing_mode is "INDEXED".
+
+
+3. Regression Tests Added to test_parser.py
+5 new regression assertions were added to Test Group 3:
+python
+# Format 2 Register Instructions with Register X (Must NOT be detected as indexed!)
+f2_compr_space = parse_line("        COMPR   A, X")
+assert_test(f2_compr_space.operand == "A,X" and not f2_compr_space.has_index and f2_compr_space.addressing_mode != "INDEXED",
+"COMPR A, X is NOT indexed (has_index=False, addressing_mode!=INDEXED)")
+f2_compr_nospace = parse_line("        COMPR   A,X")
+assert_test(f2_compr_nospace.operand == "A,X" and not f2_compr_nospace.has_index and f2_compr_nospace.addressing_mode == "NONE",
+"COMPR A,X has addressing_mode='NONE'")
+f2_rmo = parse_line("        RMO     S, X")
+assert_test(f2_rmo.operand == "S,X" and not f2_rmo.has_index and f2_rmo.addressing_mode == "NONE",
+"RMO S, X is NOT indexed (has_index=False)")
+f2_clear = parse_line("        CLEAR   X")
+assert_test(f2_clear.operand == "X" and not f2_clear.has_index and f2_clear.addressing_mode == "NONE",
+"CLEAR X is NOT indexed (addressing_mode='NONE')")
+f2_tixr = parse_line("        TIXR    T")
+assert_test(f2_tixr.operand == "T" and not f2_tixr.has_index and f2_tixr.addressing_mode == "NONE",
+"TIXR T has addressing_mode='NONE'")
+
+4. Actual Test Results
+Parser Tests Output:
+text
+======================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE SOURCE CODE PARSER
+======================================================================
+--- Test Group 1: Lines With and Without Labels ---
+  [PASS] Line with label parsed correctly (COPY START 1000)
+  [PASS] Line without label parsed correctly (        STL     RETADR)
+  [PASS] Instruction without operand (RSUB)
+--- Test Group 2: Extended Instructions (+JSUB, +STX) ---
+  [PASS] Extended instruction detected: +JSUB
+  [PASS] Label and operand extracted correctly for +JSUB
+  [PASS] Extended instruction without label: +STX
+--- Test Group 3: Addressing Modes Detection ---
+  [PASS] Immediate addressing detected (#0)
+  [PASS] Indirect addressing detected (@RETADR)
+  [PASS] Indexed addressing detected (BUFFER,X)
+  [PASS] Indexed addressing normalized with space (BUFFER, X -> BUFFER,X)
+  [PASS] Simple direct addressing detected (LDA FIVE)
+  [PASS] Literal operand detected (=C'EOF')
+  [PASS] COMPR A, X is NOT indexed (has_index=False, addressing_mode!=INDEXED)
+  [PASS] COMPR A,X has addressing_mode='NONE'
+  [PASS] RMO S, X is NOT indexed (has_index=False)
+  [PASS] CLEAR X is NOT indexed (addressing_mode='NONE')
+  [PASS] TIXR T has addressing_mode='NONE'
+--- Test Group 4: All 9 Assembler Directives ---
+  [PASS] All 9 directives recognized
+--- Test Group 5: Comments and Blank Lines ---
+  [PASS] All comment and blank line tests passed
+--- Test Group 6: Error Detection and Malformed Lines ---
+  [PASS] All error detection tests passed
+--- Test Group 7: Full Program Parsing ---
+  [PASS] Full 19-line sample program parsed with 0 errors
+======================================================================
+FINAL RESULT: 42 PASSED, 0 FAILED
+======================================================================
+Full Test Suite Status:
+
+test_directives.py: 10/10 assertions PASSED
+test_optable.py: 41/41 assertions PASSED
+test_parser.py: 42/42 assertions PASSED
+test_symtab.py: 26/26 assertions PASSED
+
+Total: 119 tests passed, 0 failures.
+
+ChatGPT:
+Excellent! This is a successful fix, and the test results show that the parser now distinguishes Format 2 register operands from Format 3/4 memory addressing correctly.
+What we have achieved
+The key improvement is that _analyze_addressing() now knows the instruction's format before deciding whether ,X means indexed addressing.
+
+
+
+Instruction
+Format
+Expected behavior
+Result
+
+
+
+COMPR A, X
+2
+Register X, not indexed
+Correct
+
+
+RMO S, X
+2
+Register X, not indexed
+Correct
+
+
+CLEAR X
+2
+Register operand
+Correct
+
+
+TIXR T
+2
+Register operand
+Correct
+
+
+LDA BUFFER,X
+3
+Indexed memory addressing
+Correct
+
+
+Current project status
+
+  
+  **Reported tests passing**
+  
+    
+  
+  | Module | Tests |
+  |---|---:|
+  | Directives | 10 |
+  | OPTAB | 41 |
+  | Parser | 42 |
+  | SYMTAB | 26 |
+What should we do next?
+I recommend continuing with the parser's remaining validation issues before starting Pass 1:
+
+Register validation: reject invalid registers such as CLEAR Z.
+BYTE validation: detect malformed constants, such as invalid hexadecimal values.
+Label validation: reject invalid symbol names.
+Add regression tests for each fix.
+
+We should handle these one at a time, just as we did with the Format 2 issue.
+One important thing: keep this fix in its own commit, separate from the OPTAB update. Follow your course's requirement to write the final commit message in your own words.
+Let's continue with .
+
+You:
+what should i mention in the commit
+
+ChatGPT:
+For this commit, focus on the Format 2 indexed-addressing fix in parser.py.
+Suggested commit title:
+Fix Format 2 register operands being detected as indexed
+
+Suggested description:
+- Updated _analyze_addressing() to consider instruction format.
+- Prevented Format 2 register operands from being treated as indexed addressing.
+- Used OPTAB instruction-size metadata during parsing.
+- Added regression tests for COMPR, RMO, CLEAR, and TIXR.
+- Verified all 119 tests pass.
+
+Files to include:
+
+src/parser.py
+test/test_parser.py
+
+Keep this commit separate from your previous OPTAB update. Write or adapt the message in your own words to reflect exactly what you implemented and tested.
+Next, we can tackle register validation:
+
+You:
+Let's fix register validation in my SIC/XE assembler parser, step by step, starting with tests for invalid registers.
+
+ChatGPT:
+Great. We'll handle register validation as a separate, small improvement to the parser.
+The problem is that your parser currently recognizes the instruction and extracts its operands, but it may accept an invalid register. For example:
+        CLEAR   Z
+
+Z is not a valid SIC/XE register. The parser should detect this and report an error rather than marking the line as valid.
+Step 1 — Understand which registers are valid
+Your existing register table should contain these SIC/XE registers:
+
+
+
+Register
+Register number
+
+
+
+A
+0
+
+
+X
+1
+
+
+L
+2
+
+
+B
+3
+
+
+S
+4
+
+
+T
+5
+
+
+F
+6
+
+
+PC
+8
+
+
+SW
+9
+
+
+Remember: CLEAR takes one register, while COMPR takes two registers. We should validate according to each instruction's operand requirements, not simply reject every operand that isn't a register.
+
+ChatGPT:
+Great. We'll handle register validation as a separate, small improvement to the parser.
+The problem is that your parser currently recognizes the instruction and extracts its operands, but it may accept an invalid register. For example:
+        CLEAR   Z
+
+Z is not a valid SIC/XE register. The parser should detect this and report an error rather than marking the line as valid.
+Step 1 — Understand which registers are valid
+Your existing register table should contain these SIC/XE registers:
+
+
+
+Register
+Register number
+
+
+
+A
+0
+
+
+X
+1
+
+
+L
+2
+
+
+B
+3
+
+
+S
+4
+
+
+T
+5
+
+
+F
+6
+
+
+PC
+8
+
+
+SW
+9
+
+
+Remember: CLEAR takes one register, while COMPR takes two registers. We should validate according to each instruction's operand requirements, not simply reject every operand that isn't a register.
+Step 2 — Add tests before changing the parser
+We want to prove the problem exists before fixing it. Open Antigravity and give it this prompt:
+We are working on register validation in my SIC/XE Python assembler.
+For this step, I want you to ADD TESTS ONLY. Do not modify parser.py or any production code yet.
+
+Inspect:
+
+test/test_parser.py
+src/parser.py
+src/optable.py
+src/regsetertable.py
+
+
+Follow the existing testing style in test_parser.py.
+
+Add regression tests for invalid Format 2 register operands:
+
+CLEAR Z — invalid single register.
+COMPR A, Z — invalid second register.
+RMO Q, X — invalid first register.
+TIXR Q — invalid single register.
+
+
+Each test should verify that the parsed line is invalid and that an appropriate register-validation error is reported.
+
+Preserve existing tests and do not change unrelated code.
+
+Run test_parser.py and report:
+
+Which new tests pass or fail.
+The total number of passing and failing tests.
+Whether the failures are specifically caused by missing register validation.
+
+
+
+Do not try to fix the failures yet. I want to implement the validation separately after reviewing these tests.
+Step 3 — Show me the results
+It's okay if the new tests fail. In fact, if they fail because invalid registers are currently accepted, that confirms the issue we're trying to fix.
+Send me Antigravity's response and test results. Then we'll implement the validation using your existing register table rather than duplicating register definitions in the parser.
+
+ChatGPT:
+Step 2 — Add tests before changing the parser
+We want to prove the problem exists before fixing it. Open Antigravity and give it this prompt:
+We are working on register validation in my SIC/XE Python assembler.
+For this step, I want you to ADD TESTS ONLY. Do not modify parser.py or any production code yet.
+
+Inspect:
+
+test/test_parser.py
+src/parser.py
+src/optable.py
+src/regsetertable.py
+
+
+Follow the existing testing style in test_parser.py.
+
+Add regression tests for invalid Format 2 register operands:
+
+CLEAR Z — invalid single register.
+COMPR A, Z — invalid second register.
+RMO Q, X — invalid first register.
+TIXR Q — invalid single register.
+
+
+Each test should verify that the parsed line is invalid and that an appropriate register-validation error is reported.
+
+Preserve existing tests and do not change unrelated code.
+
+Run test_parser.py and report:
+
+Which new tests pass or fail.
+The total number of passing and failing tests.
+Whether the failures are specifically caused by missing register validation.
+
+
+
+Do not try to fix the failures yet. I want to implement the validation separately after reviewing these tests.
+Step 3 — Show me the results
+It's okay if the new tests fail. In fact, if they fail because invalid registers are currently accepted, that confirms the issue we're trying to fix.
+Send me Antigravity's response and test results. Then we'll implement the validation using your existing register table rather than duplicating register definitions in the parser.
+
+You:
+The 4 regression tests have been added to test_parser.py without modifying parser.py or any other production file.
+
+1. Tests Added to test_parser.py
+Inside Test Group 6 (Error Detection and Malformed Lines), the following test cases were added following the existing testing conventions:
+python
+# Invalid Format 2 register operands (TDD: testing for register validation)
+reg_err1 = parse_line("        CLEAR   Z", line_num=23)
+assert_test(not reg_err1.is_valid and any("register" in e.lower() for e in reg_err1.errors),
+"Rejected invalid single register for CLEAR (Z)",
+f"is_valid={reg_err1.is_valid}, errors={reg_err1.errors}")
+reg_err2 = parse_line("        COMPR   A, Z", line_num=24)
+assert_test(not reg_err2.is_valid and any("register" in e.lower() for e in reg_err2.errors),
+"Rejected invalid second register for COMPR (A, Z)",
+f"is_valid={reg_err2.is_valid}, errors={reg_err2.errors}")
+reg_err3 = parse_line("        RMO     Q, X", line_num=25)
+assert_test(not reg_err3.is_valid and any("register" in e.lower() for e in reg_err3.errors),
+"Rejected invalid first register for RMO (Q, X)",
+f"is_valid={reg_err3.is_valid}, errors={reg_err3.errors}")
+reg_err4 = parse_line("        TIXR    Q", line_num=26)
+assert_test(not reg_err4.is_valid and any("register" in e.lower() for e in reg_err4.errors),
+"Rejected invalid single register for TIXR (Q)",
+f"is_valid={reg_err4.is_valid}, errors={reg_err4.errors}")
+
+2. Actual Test Run Results
+Running test_parser.py:
+text
+======================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE SOURCE CODE PARSER
+======================================================================
+--- Test Group 1: Lines With and Without Labels ---
+  [PASS] All 3 tests passed
+--- Test Group 2: Extended Instructions (+JSUB, +STX) ---
+  [PASS] All 3 tests passed
+--- Test Group 3: Addressing Modes Detection ---
+  [PASS] All 11 tests passed
+--- Test Group 4: All 9 Assembler Directives ---
+  [PASS] All 9 tests passed
+--- Test Group 5: Comments and Blank Lines ---
+  [PASS] All 4 tests passed
+--- Test Group 6: Error Detection and Malformed Lines ---
+  [PASS] Detected unknown operation (BOGUSOP)
+  [PASS] Rejected extended directive (+START)
+  [PASS] Rejected extended Format 2 instruction (+CLEAR)
+  [PASS] Detected missing operand for LDA
+  [PASS] Detected illegal operand on RSUB
+  [PASS] Detected invalid addressing mode combination (#3,X)
+  [PASS] Detected unclosed quote in BYTE operand
+  [FAIL] Rejected invalid single register for CLEAR (Z) - is_valid=True, errors=[]
+  [FAIL] Rejected invalid second register for COMPR (A, Z) - is_valid=True, errors=[]
+  [FAIL] Rejected invalid first register for RMO (Q, X) - is_valid=True, errors=[]
+  [FAIL] Rejected invalid single register for TIXR (Q) - is_valid=True, errors=[]
+--- Test Group 7: Full Program Parsing ---
+  [PASS] Full 19-line sample program parsed without errors
+======================================================================
+FINAL RESULT: 42 PASSED, 4 FAILED
+======================================================================
+
+3. Summary of Findings
+
+Total Passing Tests: 42 (all pre-existing functionality remains intact).
+Total Failing Tests: 4 (exactly the 4 new register tests).
+Root Cause of Failures: As expected, the failures are specifically caused by the absence of register validation in parser.py. When given invalid registers like Z or Q, the parser currently marks is_valid=True and produces errors=[].
+Code State: No production code was modified (git status confirms only test_parser.py was updated).
+
+We are now ready to implement the validation whenever you want to proceed.
+
+ChatGPT:
+Perfect. This is exactly what we wanted from the first TDD step.
+The four tests failed for the right reason: your parser currently accepts invalid register names. All 42 previous tests still pass, so we have isolated the problem without breaking existing functionality.
+Now we'll implement the fix.
+Step 2 — Implement register validation
+The important design decision is to reuse your existing register table (regsetertable.py). We shouldn't create another list of valid registers inside parser.py, because that would duplicate information.
+Give Antigravity this prompt:
+The four new register-validation tests in test_parser.py are failing as expected. Now implement the fix.
+Before editing, inspect the exact structure of:
+
+src/regsetertable.py
+src/optable.py
+src/parser.py
+test/test_parser.py
+
+Requirements:
+
+Reuse the existing register table from regsetertable.py. Do not hardcode a second register list in parser.py.
+
+Update parser.py so Format 2 instructions that expect register operands validate those operands against the existing register table.
+
+Use the operand information in OPTAB where appropriate to distinguish register operands from other Format 2 operand types. Do not assume every Format 2 operand is a register: for example, SVC uses a numeric operand, and shift instructions have a register and a numeric count.
+
+Validate both operands of two-register instructions and the single register of one-register instructions.
+
+Invalid registers must:
+
+Set is_valid to False.
+Add a clear error message identifying the invalid register and instruction.
+
+
+Preserve valid cases, including:
+
+CLEAR X
+TIXR T
+COMPR A, X
+RMO S, X
+
+
+Do not change how Format 3/4 indexed addressing works. LDA BUFFER,X must remain valid and indexed.
+
+Do not modify unrelated modules or rewrite the parser.
+
+Run all existing tests, including the four new regression tests. Report the exact results.
+
+
+After implementation, explain which functions you changed and how the register table is used.
+Step 3 — Verify before committing
+We want all four new tests to pass, while preserving the previous 42 parser tests and all other module tests.
+Current target 46 parser tests passing, plus all other module tests passing.
+Send me Antigravity's implementation report when it's finished. We'll review it before deciding whether this change is ready for its own commit.
+
+You:
+The register validation logic has been implemented and all tests are passing.
+
+1. What Functions Were Changed and Added in parser.py
+A. Added _validate_format2_operands() Helper Function
+Added before parse_line() to inspect Format 2 instruction operands according to their OPTAB schema and validate registers against REGTAB:
+python
+def _validate_format2_operands(base_mnemonic: str, expected_op: str, operand: str) -> List[str]:
+"""
+    Validates Format 2 instruction operands against REGTAB based on OPTAB operand schema.
+    """
+    errors = []
+    clean_op = operand.strip()
+if expected_op == "r":
+# Single register expected (e.g. CLEAR, TIXR)
+if "," in clean_op:
+            errors.append(
+f"Instruction '{base_mnemonic}' expects a single register, but found multiple: '{operand}'."
+)
+else:
+            reg = clean_op.upper()
+if reg not in REGTAB:
+                errors.append(f"Invalid register '{clean_op}' for instruction '{base_mnemonic}'.")
+elif expected_op in ("r,r", "rr"):
+# Two registers expected (e.g. ADDR, COMPR, DIVR, MULR, RMO, SUBR)
+        parts = [p.strip() for p in clean_op.split(",") if p.strip()]
+if len(parts) != 2:
+            errors.append(
+f"Instruction '{base_mnemonic}' expects 2 register operands (r1, r2), but found: '{operand}'."
+)
+else:
+            r1, r2 = parts[0], parts[1]
+if r1.upper() not in REGTAB:
+                errors.append(f"Invalid register '{r1}' for instruction '{base_mnemonic}'.")
+if r2.upper() not in REGTAB:
+                errors.append(f"Invalid register '{r2}' for instruction '{base_mnemonic}'.")
+elif expected_op in ("r,n", "rn"):
+# Register and numeric shift count (e.g. SHIFTL, SHIFTR)
+        parts = [p.strip() for p in clean_op.split(",") if p.strip()]
+if len(parts) != 2:
+            errors.append(
+f"Instruction '{base_mnemonic}' expects register and shift count (r, n), but found: '{operand}'."
+)
+else:
+            r1, n = parts[0], parts[1]
+if r1.upper() not in REGTAB:
+                errors.append(f"Invalid register '{r1}' for instruction '{base_mnemonic}'.")
+if not n.isdigit():
+                errors.append(f"Invalid shift count '{n}' for instruction '{base_mnemonic}'. Expected integer.")
+elif expected_op == "n":
+# Numeric operand (e.g. SVC)
+if not clean_op.isdigit():
+            errors.append(f"Instruction '{base_mnemonic}' expects a numeric operand, but found: '{operand}'.")
+return errors
+B. Updated Step 9 in parse_line()
+When an instruction is classified as Format 2 (inst_size == 2) and has an operand, it delegates validation to _validate_format2_operands():
+python
+# 9. Verify operand presence against table expectations
+if is_instruction and base_mnemonic in OPTAB:
+        inst_info = OPTAB[base_mnemonic]
+        expected_op = inst_info.get("operand")
+        inst_size = inst_info.get("size")
+if expected_op is None and operand is not None:
+            errors.append(f"Instruction '{base_mnemonic}' does not take an operand, but found '{operand}'.")
+elif expected_op is not None and operand is None:
+            errors.append(f"Instruction '{base_mnemonic}' requires an operand, but none was provided.")
+elif inst_size == 2 and operand is not None and expected_op is not None:
+# Validate Format 2 operands against REGTAB
+            f2_errors = _validate_format2_operands(base_mnemonic, expected_op, operand)
+            errors.extend(f2_errors)
+
+2. How REGTAB and OPTAB Are Used
+
+No Duplication: REGTAB imported from regsetertable.py is queried directly via reg.upper() not in REGTAB.
+Schema-Aware Validation:      
+Instructions with operand: "r" (e.g. CLEAR, TIXR) ensure only one register is passed.
+Instructions with operand: "r,r" (e.g. COMPR, RMO, ADDR) ensure two comma-separated registers are passed, and validates each independently.
+Instructions with numeric operands (like SVC n or shift counts r,n) do not attempt to look up numeric literals in REGTAB.
+
+
+Format 3/4 Untouched: Memory-referencing instructions (operand: "m", such as LDA BUFFER,X) bypass this logic completely, preserving indexed memory addressing.
+
+
+3. Actual Test Results
+A. Parser Test Suite (test_parser.py)
+All 4 previously failing tests now pass:
+text
+--- Test Group 6: Error Detection and Malformed Lines ---
+  [PASS] Detected unknown operation (BOGUSOP)
+  [PASS] Rejected extended directive (+START)
+  [PASS] Rejected extended Format 2 instruction (+CLEAR)
+  [PASS] Detected missing operand for LDA
+  [PASS] Detected illegal operand on RSUB
+  [PASS] Detected invalid addressing mode combination (#3,X)
+  [PASS] Detected unclosed quote in BYTE operand
+  [PASS] Rejected invalid single register for CLEAR (Z)
+  [PASS] Rejected invalid second register for COMPR (A, Z)
+  [PASS] Rejected invalid first register for RMO (Q, X)
+  [PASS] Rejected invalid single register for TIXR (Q)
+======================================================================
+FINAL RESULT: 46 PASSED, 0 FAILED
+======================================================================
+B. Full Regression Run
+
+test_directives.py: 10/10 PASSED
+test_optable.py: 41/41 PASSED
+test_parser.py: 46/46 PASSED
+test_symtab.py: 26/26 PASSED
+
+Total across project: 123 tests passed, 0 failures.
+
+ChatGPT:
+Excellent! The register validation fix is working, and the implementation follows the right design: it uses OPTAB to understand the operand type and REGTAB to check whether register names are valid.
+However, before we commit, I want to point out two things worth checking.
+1. Check the shift instruction validation
+For SHIFTL and SHIFTR, SIC/XE shift counts must be between 1 and 16, not just any number.
+The encoded count is stored as the number minus one.
+So these should behave as follows:
+
+
+
+Instruction
+Expected
+
+
+
+SHIFTL A, 1
+Valid
+
+
+SHIFTL A, 16
+Valid
+
+
+SHIFTL A, 0
+Invalid
+
+
+SHIFTL A, 17
+Invalid
+
+
+SHIFTL Z, 4
+Invalid
+
+
+Your current helper checks only whether the count is numeric. We should improve that.
+2. Check SVC's numeric range
+SVC accepts a service number from 0 to 15. Your current code checks whether it's numeric but doesn't check its range.
+For example, SVC 16 should be rejected.
+Step 3 — Add boundary tests
+Before changing the implementation, give Antigravity this prompt:
+The register validation implementation is working. Before committing, I want to add boundary tests only.
+Do not modify parser.py or any production code.
+Add tests to test_parser.py for:
+
+Shift count boundaries:
+
+SHIFTL A, 1 — valid
+SHIFTL A, 16 — valid
+SHIFTL A, 0 — invalid
+SHIFTR T, 17 — invalid
+
+
+SVC boundaries:
+
+SVC 0 — valid
+SVC 15 — valid
+SVC 16 — invalid
+
+
+
+Follow the existing test conventions and verify both is_valid and appropriate error messages.
+Run the parser test suite and report the results. Do not fix any failures yet.
+Do not modify unrelated tests or production files.
+Current project status
+
+  
+  **Existing tests passing**
+  Before adding the new boundary tests
+Once these boundary tests are handled, we'll have stronger Format 2 validation and can commit this improvement separately.
+Send me the next test results and we'll continue.
+
+You:
+The boundary tests for shift instructions and SVC have been added to test_parser.py without modifying parser.py or any production code.
+
+1. Boundary Tests Added to test_parser.py
+python
+# Format 2 Shift Count Boundary Tests (TDD)
+shift_valid1 = parse_line("        SHIFTL  A, 1", line_num=27)
+assert_test(shift_valid1.is_valid and shift_valid1.operand == "A,1",
+"SHIFTL A, 1 is valid (lower boundary: 1)",
+f"is_valid={shift_valid1.is_valid}, errors={shift_valid1.errors}")
+shift_valid2 = parse_line("        SHIFTL  A, 16", line_num=28)
+assert_test(shift_valid2.is_valid and shift_valid2.operand == "A,16",
+"SHIFTL A, 16 is valid (upper boundary: 16)",
+f"is_valid={shift_valid2.is_valid}, errors={shift_valid2.errors}")
+shift_err1 = parse_line("        SHIFTL  A, 0", line_num=29)
+assert_test(not shift_err1.is_valid and any("count" in e.lower() for e in shift_err1.errors),
+"Rejected SHIFTL with count 0 (below boundary: 1..16)",
+f"is_valid={shift_err1.is_valid}, errors={shift_err1.errors}")
+shift_err2 = parse_line("        SHIFTR  T, 17", line_num=30)
+assert_test(not shift_err2.is_valid and any("count" in e.lower() for e in shift_err2.errors),
+"Rejected SHIFTR with count 17 (above boundary: 1..16)",
+f"is_valid={shift_err2.is_valid}, errors={shift_err2.errors}")
+# Format 2 SVC Boundary Tests (TDD)
+svc_valid1 = parse_line("        SVC     0", line_num=31)
+assert_test(svc_valid1.is_valid and svc_valid1.operand == "0",
+"SVC 0 is valid (lower boundary: 0)",
+f"is_valid={svc_valid1.is_valid}, errors={svc_valid1.errors}")
+svc_valid2 = parse_line("        SVC     15", line_num=32)
+assert_test(svc_valid2.is_valid and svc_valid2.operand == "15",
+"SVC 15 is valid (upper boundary: 15)",
+f"is_valid={svc_valid2.is_valid}, errors={svc_valid2.errors}")
+svc_err = parse_line("        SVC     16", line_num=33)
+assert_test(not svc_err.is_valid and any("range" in e.lower() or "0..15" in e.lower() or "0 and 15" in e.lower() for e in svc_err.errors),
+"Rejected SVC with code 16 (above boundary: 0..15)",
+f"is_valid={svc_err.is_valid}, errors={svc_err.errors}")
+
+2. Actual Test Run Results
+Running test_parser.py:
+text
+======================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE SOURCE CODE PARSER
+======================================================================
+--- Test Group 1: Lines With and Without Labels ---
+  [PASS] All 3 tests passed
+--- Test Group 2: Extended Instructions (+JSUB, +STX) ---
+  [PASS] All 3 tests passed
+--- Test Group 3: Addressing Modes Detection ---
+  [PASS] All 11 tests passed
+--- Test Group 4: All 9 Assembler Directives ---
+  [PASS] All 9 tests passed
+--- Test Group 5: Comments and Blank Lines ---
+  [PASS] All 4 tests passed
+--- Test Group 6: Error Detection and Malformed Lines ---
+  [PASS] Detected unknown operation (BOGUSOP)
+  [PASS] Rejected extended directive (+START)
+  [PASS] Rejected extended Format 2 instruction (+CLEAR)
+  [PASS] Detected missing operand for LDA
+  [PASS] Detected illegal operand on RSUB
+  [PASS] Detected invalid addressing mode combination (#3,X)
+  [PASS] Detected unclosed quote in BYTE operand
+  [PASS] Rejected invalid single register for CLEAR (Z)
+  [PASS] Rejected invalid second register for COMPR (A, Z)
+  [PASS] Rejected invalid first register for RMO (Q, X)
+  [PASS] Rejected invalid single register for TIXR (Q)
+  [FAIL] SHIFTL A, 1 is valid (lower boundary: 1) - is_valid=False, errors=["Unknown operation: 'SHIFTL'."]
+  [FAIL] SHIFTL A, 16 is valid (upper boundary: 16) - is_valid=False, errors=["Unknown operation: 'SHIFTL'."]
+  [FAIL] Rejected SHIFTL with count 0 (below boundary: 1..16) - is_valid=False, errors=["Unknown operation: 'SHIFTL'."]
+  [FAIL] Rejected SHIFTR with count 17 (above boundary: 1..16) - is_valid=False, errors=["Unknown operation: 'SHIFTR'."]
+  [FAIL] SVC 0 is valid (lower boundary: 0) - is_valid=False, errors=["Unknown operation: 'SVC'."]
+  [FAIL] SVC 15 is valid (upper boundary: 15) - is_valid=False, errors=["Unknown operation: 'SVC'."]
+  [FAIL] Rejected SVC with code 16 (above boundary: 0..15) - is_valid=False, errors=["Unknown operation: 'SVC'."]
+--- Test Group 7: Full Program Parsing ---
+  [PASS] Full 19-line sample program parsed without errors
+======================================================================
+FINAL RESULT: 46 PASSED, 7 FAILED
+======================================================================
+
+3. Summary of Findings
+
+Total Passing Tests: 46 (all pre-existing functionality remains intact).
+Total Failing Tests: 7 (exactly the 7 new boundary tests).
+Specific Reasons for Failures:      
+Missing Opcode Definitions in OPTAB: SHIFTL (A4), SHIFTR (A8), and SVC (B0) are not yet in OPTAB, so they are rejected immediately as Unknown operation.
+Missing Boundary Checks in Parser: Once the instructions are added to OPTAB, parser.py will also need range-checking logic for:      
+Shift counts: must be 1 \le n \le 16.
+SVC codes: must be 0 \le n \le 15.
+
+
+
+
+Code State: No production code was modified in this turn.
+
+ChatGPT:
+Good catch! We discovered something important before implementing the boundary checks: the problem isn't just validation. Three Format 2 instructions are missing from OPTAB.
+Let's understand what happened.
+1. The missing instructions
+
+
+
+Instruction
+Opcode
+Format
+Operand type
+
+
+
+SHIFTL
+A4
+2
+r,n
+
+
+SHIFTR
+A8
+2
+r,n
+
+
+SVC
+B0
+2
+n
+
+
+These are legitimate SIC/XE instructions. Their absence means the parser cannot recognize them, so it reports Unknown operation before reaching our validation function.
+2. What should we do?
+We should separate this into two small steps:
+
+Add the three missing instructions to OPTAB.
+Implement the shift-count and SVC range checks in parser.py.
+
+Important: Don't change the existing register-validation implementation. We want to preserve what is already working.
+Step 1 — Complete OPTAB
+Give Antigravity this prompt:
+We discovered that SHIFTL, SHIFTR, and SVC are missing from OPTAB.
+For this step, modify OPTAB only.
+
+Inspect src/optable.py and test/test_optable.py.
+Add these three SIC/XE Format 2 instructions:
+SHIFTL: opcode A4, size 2, operand type r,n
+SHIFTR: opcode A8, size 2, operand type r,n
+SVC: opcode B0, size 2, operand type n
+
+
+Follow the existing OPTAB data structure and naming conventions.
+Do not modify parser.py or any other production file.
+Add appropriate OPTAB tests for these three entries.
+Run test_optable.py and report the results.
+
+Do not make unrelated changes.
+Why are we doing it this way?
+Because an assembler must first recognize an instruction before it can validate its operands.
+Think of it as:
+
+OPTAB: Is this a recognized instruction, and what kind is it?
+parser.py: Are its operands written correctly?
+Later, Pass 2: How do we translate it into machine code?
+
+Once Antigravity finishes, send me its report. Then we'll implement the numerical boundaries.
+
+You:
+first a prompt for the parser
+
+ChatGPT:
+Absolutely. Let's handle the parser first, but there's one dependency: the parser cannot validate SHIFTL, SHIFTR, or SVC until they exist in OPTAB.
+We can still prepare the parser changes, but ask Antigravity to inspect the current code and implement the validation only when those entries are available.
+Use this prompt:
+We are continuing register and Format 2 operand validation in my SIC/XE Python assembler.
+I want to improve parser.py to validate the numeric boundaries of Format 2 instructions.
+First, inspect:
+
+src/parser.py
+src/optable.py
+src/regsetertable.py
+test/test_parser.py
+
+IMPORTANT:
+
+Do not modify OPTAB in this task.
+If SHIFTL, SHIFTR, or SVC are missing from OPTAB, do not invent or temporarily add their definitions. Report this dependency clearly.
+Preserve the existing register-validation implementation.
+
+Implement the following validation rules when the corresponding instructions are recognized in OPTAB:
+
+SHIFTL and SHIFTR:
+
+Must have exactly two operands: a valid register and a numeric shift count.
+Shift count must be between 1 and 16 inclusive.
+Reject 0, negative values, values above 16, and non-numeric values.
+Examples:
+SHIFTL A, 1: valid
+SHIFTL A, 16: valid
+SHIFTL A, 0: invalid
+SHIFTR T, 17: invalid
+
+
+
+
+SVC:
+
+Must have exactly one numeric operand.
+Service code must be between 0 and 15 inclusive.
+Examples:
+SVC 0: valid
+SVC 15: valid
+SVC 16: invalid
+
+
+
+
+Keep the existing validation for register-only Format 2 instructions working.
+
+Do not change Format 3/4 addressing behavior.
+
+Add clear error messages identifying the invalid value and the permitted range.
+
+
+If the instructions are currently absent from OPTAB:
+
+You may implement the reusable range-validation logic, but do not claim the new instructions are fully tested.
+Report which tests cannot pass until OPTAB is updated.
+
+After implementation:
+
+Run all available tests.
+Report changed files and exact test results.
+Explain the validation logic briefly.
+
+Do not rewrite the parser or modify unrelated modules.
+One important point: the final expected behavior is 1–16 for shift counts and 0–15 for SVC. We'll verify both boundaries after the OPTAB dependency is resolved.
+
+You:
+no sorry i meant for the commit
+
+ChatGPT:
+No problem! For the current change (adding the register-validation tests and implementing register validation), use:
+Commit title:
+Add Format 2 register operand validation
+
+Suggested description:
+- Added validation for single-register Format 2 instructions.
+- Added validation for two-register Format 2 instructions.
+- Reused REGTAB to verify register names.
+- Added tests for invalid register operands.
+- Verified existing functionality with regression tests.
+
+Files to include:
+
+src/parser.py
+test/test_parser.py
+
+Don't include the upcoming shift-count or SVC boundary changes in this commit. Also, write or adapt the message in your own words to reflect what you actually implemented.
+
+You:
+next step after parser?
+
+ChatGPT:
+After finishing the parser validation fixes, we'll move toward Pass 1 of the assembler.
+But I recommend completing the remaining parser issues first so we don't carry bugs into Pass 1.
+Our roadmap from here
+
+  
+    **Finish parser validation**- Register validation <span class="ce-badge ce-badge-success">Implemented</span>
+- Shift count validation (1–16)
+- SVC validation (0–15)
+- BYTE constant validation
+- Label validation
+
+  
+  
+    **Complete OPTAB and REGTAB**Ensure all required SIC/XE instructions and register definitions are present and tested.
+
+  
+  
+    **Implement LITTAB**Create a Literal Table to store literals such as `=C'EOF'` and `=X'05'`, calculate their sizes, and assign addresses when required.
+
+  
+  
+    **Implement Pass 1**This is our next major milestone:
+- Read parsed source lines.
+- Maintain LOCCTR (Location Counter).
+- Assign addresses to statements.
+- Build SYMTAB.
+- Build LITTAB and allocate literals.
+- Calculate program length.
+
+  
+  
+    **Implement Pass 2**- Resolve symbols.
+- Generate instruction machine code.
+- Handle addressing modes and instruction formats.
+- Generate object records.
+
+  
+  
+    **Build the complete assembler CLI**Connect both passes, report errors, and generate the final object program.
+
+  
+  
+    **Final testing and documentation**Run the required sample programs, capture screenshots, and complete README and submission materials.
+
+  
+What I recommend right now
+Don't jump into Pass 1 yet. First finish the parser's remaining validation and make sure all required instructions are in OPTAB.
+Then we'll create littab.py and test_littab.py, understand how literals work, and move into Pass 1.
+Our next immediate task: finish the missing SHIFTL, SHIFTR and SVC entries and their validation. 
+I can guide you through the next parser fix step by step:
+
+You:
+Let's continue my SIC/XE assembler project by completing the missing SHIFTL, SHIFTR, and SVC OPTAB entries, then implementing and testing their parser boundary validation step by step.
+
+ChatGPT:
+Perfect. We'll complete this in two separate stages, keeping the changes small and easy to test.
+
+Add SHIFTL, SHIFTR, and SVC to OPTAB.
+Update parser.py to validate their operands and numerical boundaries.
+
+We'll test and commit each stage separately. This keeps the OPTAB changes independent from the parser changes.
+Stage 1 — Add the missing instructions to OPTAB
+First, understand what we're adding:
+
+
+
+Instruction
+Opcode
+Format
+Operand type
+
+
+
+SHIFTL
+A4
+2
+r,n
+
+
+SHIFTR
+A8
+2
+r,n
+
+
+SVC
+B0
+2
+n
+
+
+
+SHIFTL A, 4: Shift register A left by the specified count.
+SHIFTR T, 3: Shift register T right.
+SVC 5: Generate a supervisor call using service code 5.
+
+All three are Format 2 instructions, so each occupies 2 bytes.
+
+ChatGPT:
+Perfect. We'll complete this in two separate stages, keeping the changes small and easy to test.
+
+Add SHIFTL, SHIFTR, and SVC to OPTAB.
+Update parser.py to validate their operands and numerical boundaries.
+
+We'll test and commit each stage separately. This keeps the OPTAB changes independent from the parser changes.
+Stage 1 — Add the missing instructions to OPTAB
+First, understand what we're adding:
+
+
+
+Instruction
+Opcode
+Format
+Operand type
+
+
+
+SHIFTL
+A4
+2
+r,n
+
+
+SHIFTR
+A8
+2
+r,n
+
+
+SVC
+B0
+2
+n
+
+
+
+SHIFTL A, 4: Shift register A left by the specified count.
+SHIFTR T, 3: Shift register T right.
+SVC 5: Generate a supervisor call using service code 5.
+
+All three are Format 2 instructions, so each occupies 2 bytes.
+Step 1A — Ask Antigravity to update OPTAB
+Use this prompt:
+We are continuing development of my SIC/XE assembler in Python.
+I want to add three missing Format 2 instructions to OPTAB.
+Before editing, inspect:
+
+src/optable.py
+test/test_optable.py
+
+Add the following instructions using the exact data structure and conventions already used in OPTAB:
+
+SHIFTL
+
+Opcode: A4 (hexadecimal)
+Size: 2
+Operand type: r,n
+
+
+SHIFTR
+
+Opcode: A8 (hexadecimal)
+Size: 2
+Operand type: r,n
+
+
+SVC
+
+Opcode: B0 (hexadecimal)
+Size: 2
+Operand type: n
+
+
+
+Requirements:
+
+Preserve every existing OPTAB entry.
+Do not modify parser.py or other production files.
+Add tests verifying all three instructions, their opcodes, sizes, and operand types.
+Follow the existing testing conventions.
+Run test_optable.py.
+Run the complete existing test suite if possible.
+Report the files changed and exact test results.
+
+Do not make unrelated changes.
+Step 1B — Verify the result
+When Antigravity finishes, send me its report.
+We'll check:
+
+All three instructions were added correctly.
+Existing instructions were preserved.
+No previous tests regressed.
+
+Then we'll make the OPTAB commit before moving to parser validation.
+Don't start Stage 2 yet. We'll implement the parser changes only after confirming the OPTAB update is correct.
+
+ChatGPT:
+Step 1A — Ask Antigravity to update OPTAB
+Use this prompt:
+We are continuing development of my SIC/XE assembler in Python.
+I want to add three missing Format 2 instructions to OPTAB.
+Before editing, inspect:
+
+src/optable.py
+test/test_optable.py
+
+Add the following instructions using the exact data structure and conventions already used in OPTAB:
+
+SHIFTL
+
+Opcode: A4 (hexadecimal)
+Size: 2
+Operand type: r,n
+
+
+SHIFTR
+
+Opcode: A8 (hexadecimal)
+Size: 2
+Operand type: r,n
+
+
+SVC
+
+Opcode: B0 (hexadecimal)
+Size: 2
+Operand type: n
+
+
+
+Requirements:
+
+Preserve every existing OPTAB entry.
+Do not modify parser.py or other production files.
+Add tests verifying all three instructions, their opcodes, sizes, and operand types.
+Follow the existing testing conventions.
+Run test_optable.py.
+Run the complete existing test suite if possible.
+Report the files changed and exact test results.
+
+Do not make unrelated changes.
+Step 1B — Verify the result
+When Antigravity finishes, send me its report.
+We'll check:
+
+All three instructions were added correctly.
+Existing instructions were preserved.
+No previous tests regressed.
+
+Then we'll make the OPTAB commit before moving to parser validation.
+Don't start Stage 2 yet. We'll implement the parser changes only after confirming the OPTAB update is correct.
+
+You:
+The three Format 2 instructions (SHIFTL, SHIFTR, and SVC) have been added to optable.py and verified.
+
+1. Files Changed
+
+src/optable.py: Appended the three instructions using the existing dictionary structure:
+python
+"SHIFTL": {"opcode": "A4", "size": 2, "operand": "r,n"},
+"SHIFTR": {"opcode": "A8", "size": 2, "operand": "r,n"},
+"SVC":    {"opcode": "B0", "size": 2, "operand": "n"},
+
+Total instructions in OPTAB increased from 40 to 43.
+All pre-existing instructions remain completely intact.
+
+
+test/test_optable.py:
+
+Updated the total count assertion to expect 43 instructions.
+Added SHIFTL, SHIFTR, and SVC to the Format 2 test suite to verify their opcode, size 2, and operand types.
+
+
+
+
+2. Exact Test Results
+A. OPTAB Test Suite (test_optable.py)
+text
+=================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE OPTAB
+=================================================================
+--- Test 1: Total Instruction Count in OPTAB ---
+  [PASS] OPTAB contains 43 instructions (got 43)
+--- Test 2: Format 2 Instructions Verification ---
+  [PASS] Mnemonic 'ADDR' present in OPTAB
+  [PASS]   ADDR opcode is 90 (got 90)
+  [PASS]   ADDR size is 2 (got 2)
+  [PASS]   ADDR operand is 'r,r' (got r,r)
+  ...
+  [PASS] Mnemonic 'SHIFTL' present in OPTAB
+  [PASS]   SHIFTL opcode is A4 (got A4)
+  [PASS]   SHIFTL size is 2 (got 2)
+  [PASS]   SHIFTL operand is 'r,n' (got r,n)
+  [PASS] Mnemonic 'SHIFTR' present in OPTAB
+  [PASS]   SHIFTR opcode is A8 (got A8)
+  [PASS]   SHIFTR size is 2 (got 2)
+  [PASS]   SHIFTR operand is 'r,n' (got r,n)
+  [PASS] Mnemonic 'SVC' present in OPTAB
+  [PASS]   SVC opcode is B0 (got B0)
+  [PASS]   SVC size is 2 (got 2)
+  [PASS]   SVC operand is 'n' (got n)
+--- Test 3: Existing Format 3/4 Instructions Intact ---
+  [PASS] Existing instruction 'ADD' intact in OPTAB
+  [PASS] Existing instruction 'LDA' intact in OPTAB
+  [PASS] Existing instruction 'STA' intact in OPTAB
+  [PASS] Existing instruction 'RSUB' intact in OPTAB
+=================================================================
+FINAL RESULT: 53 PASSED, 0 FAILED
+=================================================================
+B. Full Test Suite Execution Across Project
+
+test_optable.py: 53/53 PASSED
+test_directives.py: 10/10 PASSED
+test_symtab.py: 26/26 PASSED
+test_parser.py: 50 PASSED, 3 FAILED      
+Now Passing (4 valid boundary tests):      
+SHIFTL A, 1 — PASS
+SHIFTL A, 16 — PASS
+SVC 0 — PASS
+SVC 15 — PASS
+
+
+Remaining Failures (3 out-of-range tests):      
+SHIFTL A, 0 — is_valid=True, errors=[] (needs count 1 \le n \le 16 check)
+SHIFTR T, 17 — is_valid=True, errors=[] (needs count 1 \le n \le 16 check)
+SVC 16 — is_valid=True, errors=[] (needs code 0 \le n \le 15 check)
+
+
+
+
+
+No changes were made to parser.py or any other module.
+
+ChatGPT:
+Excellent! The OPTAB update is correct. All 53 OPTAB tests pass, and the four valid boundary cases are now recognized by the parser.
+We've isolated the remaining problem perfectly:
+The parser accepts out-of-range numeric operands.
+
+
+
+Test
+Current result
+Expected
+
+
+
+SHIFTL A, 1
+Valid
+Valid
+
+
+SHIFTL A, 16
+Valid
+Valid
+
+
+SHIFTL A, 0
+Incorrectly valid
+Invalid
+
+
+SHIFTR T, 17
+Incorrectly valid
+Invalid
+
+
+SVC 0
+Valid
+Valid
+
+
+SVC 15
+Valid
+Valid
+
+
+SVC 16
+Incorrectly valid
+Invalid
+
+
+Stage 2 — Implement numerical boundary validation
+Before changing the code, let's understand the rules:
+
+SHIFTL / SHIFTR: The count must be between 1 and 16 inclusive.
+SVC: The service code must be between 0 and 15 inclusive.
+
+The parser should reject invalid values and explain why.
+Step 2A — Antigravity prompt
+The OPTAB update is complete. SHIFTL, SHIFTR, and SVC are now recognized correctly.
+Now implement their numeric operand validation in src/parser.py.
+Inspect the existing _validate_format2_operands() helper and the current OPTAB structure before making changes.
+Requirements:
+
+SHIFTL and SHIFTR (operand type "r,n"):
+
+Validate the first operand against REGTAB.
+Validate that the second operand is an integer.
+Enforce the inclusive range 1 through 16.
+Reject 0, negative numbers, numbers above 16, and non-numeric values.
+
+
+SVC (operand type "n"):
+
+Validate that its operand is an integer.
+Enforce the inclusive range 0 through 15.
+Reject negative numbers, numbers above 15, and non-numeric values.
+
+
+Error messages must identify the instruction, invalid value, and permitted range.
+
+Preserve all existing register validation:
+
+CLEAR X
+TIXR T
+COMPR A, X
+RMO S, X
+
+
+Preserve Format 3/4 addressing behavior, especially LDA BUFFER,X.
+
+Do not modify OPTAB, REGTAB, or unrelated modules.
+
+Keep the validation inside the existing helper where practical. Avoid duplicating validation logic.
+
+Run:
+
+test_parser.py
+test_optable.py
+test_directives.py
+test_symtab.py
+
+
+
+Report the changed files and exact test results. Explain the range checks briefly.
+Step 2B — What success looks like
+Target All 53 parser tests should pass, along with the other module tests.
+Don't commit this parser change yet. Send me Antigravity's report first, and we'll review it together.
+
+You:
+The numeric operand boundary checks for SHIFTL, SHIFTR, and SVC have been implemented and verified.
+
+1. Files Changed
+
+src/parser.py: Updated _validate_format2_operands() to enforce integer parsing and exact range boundaries for "r,n" and "n" schemas:
+
+python
+elif expected_op in ("r,n", "rn"):
+# Register and numeric shift count (e.g. SHIFTL, SHIFTR)
+        parts = [p.strip() for p in clean_op.split(",") if p.strip()]
+if len(parts) != 2:
+            errors.append(
+f"Instruction '{base_mnemonic}' expects register and shift count (r, n), but found: '{operand}'."
+)
+else:
+            r1, n = parts[0], parts[1]
+if r1.upper() not in REGTAB:
+                errors.append(f"Invalid register '{r1}' for instruction '{base_mnemonic}'.")
+try:
+                shift_count = int(n)
+if shift_count < 1 or shift_count > 16:
+                    errors.append(
+f"Invalid shift count '{n}' for instruction '{base_mnemonic}'. Permitted range: 1 through 16."
+)
+except ValueError:
+                errors.append(
+f"Invalid shift count '{n}' for instruction '{base_mnemonic}'. Expected integer in range 1 through 16."
+)
+elif expected_op == "n":
+# Numeric operand (e.g. SVC)
+try:
+            svc_code = int(clean_op)
+if svc_code < 0 or svc_code > 15:
+                errors.append(
+f"Invalid SVC code '{clean_op}' for instruction '{base_mnemonic}'. Permitted range: 0 through 15."
+)
+except ValueError:
+            errors.append(
+f"Invalid operand '{clean_op}' for instruction '{base_mnemonic}'. Expected integer in range 0 through 15."
+)
+
+2. How the Range Checks Work
+
+Shift Instructions (SHIFTL, SHIFTR with r,n):
+In SIC/XE hardware architecture, the shift amount n in Format 2 is encoded as (n - 1) in a 4-bit field, which represents a shift of 1 through 16 bits.
+
+Shifts of 0, negative values, values > 16, or non-integers are rejected with:   
+text
+Invalid shift count '<val>' for instruction '<SHIFTL/SHIFTR>'. Permitted range: 1 through 16.
+
+Register r_1 continues to be verified against REGTAB.
+
+
+
+Supervisor Call (SVC with n):
+In SIC/XE, SVC uses a 4-bit binary field for the interrupt/service number, which represents integer values from 0 through 15.
+
+Values < 0, values > 15, or non-integers are rejected with:   
+text
+Invalid SVC code '<val>' for instruction 'SVC'. Permitted range: 0 through 15.
+
+
+
+Format 3/4 & Existing Register Instructions:
+Instructions like LDA BUFFER,X remain completely unaffected and keep addressing_mode = 'INDEXED'.
+Standard Format 2 register validation (CLEAR X, TIXR T, COMPR A, X, RMO S, X) continues to work without duplication.
+
+
+
+
+3. Exact Test Results
+A. Parser Tests (test_parser.py)
+All 7 boundary assertions (and all 53 total tests) now pass:
+text
+======================================================================
+DEVELOPMENTAL TEST SUITE: SIC/XE SOURCE CODE PARSER
+======================================================================
+--- Test Group 1: Lines With and Without Labels ---
+  [PASS] All 3 tests passed
+--- Test Group 2: Extended Instructions (+JSUB, +STX) ---
+  [PASS] All 3 tests passed
+--- Test Group 3: Addressing Modes Detection ---
+  [PASS] All 11 tests passed
+--- Test Group 4: All 9 Assembler Directives ---
+  [PASS] All 9 tests passed
+--- Test Group 5: Comments and Blank Lines ---
+  [PASS] All 4 tests passed
+--- Test Group 6: Error Detection and Malformed Lines ---
+  [PASS] Detected unknown operation (BOGUSOP)
+  [PASS] Rejected extended directive (+START)
+  [PASS] Rejected extended Format 2 instruction (+CLEAR)
+  [PASS] Detected missing operand for LDA
+  [PASS] Detected illegal operand on RSUB
+  [PASS] Detected invalid addressing mode combination (#3,X)
+  [PASS] Detected unclosed quote in BYTE operand
+  [PASS] Rejected invalid single register for CLEAR (Z)
+  [PASS] Rejected invalid second register for COMPR (A, Z)
+  [PASS] Rejected invalid first register for RMO (Q, X)
+  [PASS] Rejected invalid single register for TIXR (Q)
+  [PASS] SHIFTL A, 1 is valid (lower boundary: 1)
+  [PASS] SHIFTL A, 16 is valid (upper boundary: 16)
+  [PASS] Rejected SHIFTL with count 0 (below boundary: 1..16)
+  [PASS] Rejected SHIFTR with count 17 (above boundary: 1..16)
+  [PASS] SVC 0 is valid (lower boundary: 0)
+  [PASS] SVC 15 is valid (upper boundary: 15)
+  [PASS] Rejected SVC with code 16 (above boundary: 0..15)
+--- Test Group 7: Full Program Parsing ---
+  [PASS] Full 19-line sample program parsed without errors
+======================================================================
+FINAL RESULT: 53 PASSED, 0 FAILED
+======================================================================
+B. Full Test Suite Execution Across Project
+
+test_parser.py: 53/53 PASSED
+test_optable.py: 53/53 PASSED
+test_directives.py: 10/10 PASSED
+test_symtab.py: 26/26 PASSED
+
+Total: 142 tests passing across the entire project with 0 failures.
+
+ChatGPT:
+Excellent! This is a successful implementation. We've now completed the Format 2 register and numeric operand validation.
+All tests passing
+1. What we've accomplished
+The parser now validates three different categories of Format 2 operands:
+
+
+
+Operand type
+Instructions
+Validation
+
+
+
+r
+CLEAR, TIXR
+One valid register
+
+
+r,r
+COMPR, RMO, ADDR, etc.
+Two valid registers
+
+
+r,n
+SHIFTL, SHIFTR
+Valid register and count 1–16
+
+
+n
+SVC
+Numeric code 0–15
+
+
+This is important because different Format 2 instructions have different operand structures. Your parser now uses the OPTAB metadata to distinguish them.
+2. Current test results
+
+  
+  **Tests passing across the project**
+  
+    
+  
+  | Test file | Passed |
+  |---|---:|
+  | `test_parser.py` | 53 |
+  | `test_optable.py` | 53 |
+  | `test_directives.py` | 10 |
+  | `test_symtab.py` | 26 |
+3. What should you commit?
+Keep the OPTAB update and parser validation as separate commits.
+Commit A — OPTAB update
+Add SHIFTL, SHIFTR, and SVC to OPTAB
+
+Files:
+
+src/optable.py
+test/test_optable.py
+
+Commit B — Parser validation
+Add numeric boundary validation for Format 2 operands
+
+Files:
+
+src/parser.py
+test/test_parser.py
+
+Write or adapt the descriptions in your own words, following your course's academic requirements.
+4. What's next?
+We've addressed several parser problems, but there are two important validation tasks remaining:
+
+BYTE validation: Check hexadecimal and character constants, including malformed values.
+Label validation: Reject invalid symbol names and reserved words used as labels.
+
+After those, we'll be in a much better position to start the next major component: LITTAB and Pass 1.
+I suggest tackling BYTE validation next, beginning with tests before changing the implementation.
+
+You:
+Let's continue my SIC/XE assembler project by adding BYTE constant validation tests first, then implementing the validation step by step without changing unrelated code.
+
+ChatGPT:
+Let's continue with BYTE constant validation, using the same test-first approach we've been following.
+We'll do this in two separate stages:
+
+Add tests that describe which BYTE constants are valid and invalid.
+Only after seeing the test results, implement the validation in parser.py.
+
+We won't change production code yet.
+Step 1 — Understand the BYTE syntax
+In SIC/XE, the BYTE directive supports two constant types:
+
+Character constant: C'EOF' — each character is stored as one byte.
+Hexadecimal constant: X'F1' — each pair of hexadecimal digits represents one byte.
+
+Examples:
+
+
+
+BYTE operand
+Expected result
+Reason
+
+
+
+C'EOF'
+Valid
+Proper character constant
+
+
+C'HELLO WORLD'
+Valid
+Character constants can contain spaces
+
+
+X'F1'
+Valid
+Two hexadecimal digits
+
+
+X'F1A0'
+Valid
+Four hexadecimal digits
+
+
+X'F'
+Invalid
+Odd number of hex digits
+
+
+X'G1'
+Invalid
+G is not a hexadecimal digit
+
+
+C'EOF
+Invalid
+Missing closing quote
+
+
+X'F1
+Invalid
+Missing closing quote
+
+
+Z'F1'
+Invalid
+Unsupported constant type
+
+
+Step 2 — Ask Antigravity to add tests only
+Use this prompt in Antigravity:
+We are continuing development of my SIC/XE assembler. I want to add BYTE constant validation tests using a test-first approach.
+Important: Do not modify any production code. Only modify test/test_parser.py.
+1. Inspect the existing code first
+
+Inspect parser.py to understand how BYTE operands are currently parsed.
+Inspect the existing parser tests and follow their current testing style.
+Do not assume how the parser represents BYTE operands; use its existing structure.
+
+2. Add valid BYTE tests
+Add tests confirming that these operands are accepted:
+
+C'EOF'
+C'HELLO WORLD'
+X'F1'
+X'F1A0'
+
+3. Add invalid BYTE tests
+Add tests confirming that these operands are rejected:
+
+X'F' — odd number of hexadecimal digits.
+X'G1' — invalid hexadecimal character.
+C'EOF — missing closing quote.
+X'F1 — missing closing quote.
+Z'F1' — unsupported constant type.
+
+For invalid cases, check that the parsed line is marked invalid and that an appropriate error is reported.
+4. Requirements
+
+Add tests only; do not modify src/parser.py or any other production file.
+Do not change existing tests.
+Do not rewrite or refactor unrelated code.
+Keep each test focused on one validation rule.
+If an expected behavior conflicts with the existing project specification, explain the conflict instead of silently changing the expected behavior.
+
+5. Run the tests
+Run:
+
+The parser test suite.
+The full existing test suite.
+
+Report:
+
+Which tests passed.
+Which new tests failed.
+The exact failure reasons.
+Which files were modified.
+
+Do not implement the validation yet.
+Step 3 — What to do with the results
+It's okay if the new invalid-input tests fail initially. That's expected: we're checking whether the parser currently accepts invalid BYTE constants.
+Don't ask Antigravity to fix the failures yet. First, send me its test report. We'll examine the failures together, then make the smallest necessary change to parser.py.
+This keeps the work isolated and makes it clear which tests prove the new validation works.
+
+If you want, I can:
+
+Add BYTE constant validation tests covering valid/invalid cases
+Explain how to interpret test output after adding BYTE validation tests
+Guide on next step to implement BYTE validation after adding tests

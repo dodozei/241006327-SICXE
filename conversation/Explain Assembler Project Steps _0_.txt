@@ -1,0 +1,1560 @@
+Exported with GPTAha Free · Remove watermark: https://www.gptaha.com/pricing?utm_source=export_watermark
+
+Explain Assembler Project Steps
+============================================================
+
+User:
+tell me what i need to do step by step not in the codes itself but explain everything to me this is for a uni project
+
+----------------------------------------
+
+Assistant:
+I've read both PDFs you uploaded:
+
+1. **SIC/XE Student Project Guide** – explains exactly what you need to build, how it should work, and what you must submit.
+2. **Git and GitHub Software Project Guide** – explains how to organize your project, track your progress, and submit your work professionally.
+
+I'm going to explain everything as if we're starting from zero. I'll tell you what to install, what to create, what to understand, what to implement, how to test it, and what to submit.
+
+**Important:** This is an individual university project. I'll explain the concepts and guide you through each stage, rather than give you a complete ready-made assembler. Your instructor specifically requires you to develop it incrementally and understand your own implementation.
+
+# Part 1 – Understand what you're actually building
+
+<box gap={2}>
+  <AsyncImage query="SIC XE computer architecture assembler two pass assembly language flowchart educational diagram" aspectRatio="16:9" width="100%" />
+  **Your project is called a SIC/XE Two-Pass Assembler.**
+</box>
+
+Before doing anything, understand the purpose of the project.
+
+You are building a program that:
+
+1. Receives an assembly language file as input.
+2. Reads the instructions inside it.
+3. Understands what each instruction means.
+4. Calculates where each instruction and variable will be stored in memory.
+5. Resolves references to labels and variables.
+6. Converts the assembly instructions into machine-level hexadecimal object code.
+7. Saves the resulting object program in an output file.
+
+Think of it this way:
+
+<box border radius="lg" padding={3} gap={2} align="center">
+  <box background="rgba(59,130,246,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Input file**
+
+    <text color="secondary" size="sm">Your assembly program (.asm)</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="xl"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Pass 1**
+
+    <text color="secondary" size="sm">Calculate addresses and build tables</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="xl"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Pass 2**
+
+    <text color="secondary" size="sm">Convert instructions into machine code</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="xl"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Output file**
+
+    <text color="secondary" size="sm">Object program (.obj)</text>
+  </box>
+</box>
+
+You are NOT building:
+- A graphical application.
+- A SIC/XE computer simulator.
+- A linker or loader.
+- A program that executes assembly instructions.
+
+You are only building the assembler that generates object code.
+
+---
+
+# Part 2 – Prepare your computer
+
+Do these things before starting the actual implementation.
+
+## Step 1. Choose your programming language
+
+Your instructor allows three options:
+
+| Language | Recommendation |
+|---|---|
+| Python | Easiest to start with |
+| C++ | Good if you're comfortable with memory and data structures |
+| C# | Good if you already know the .NET environment |
+
+**My recommendation is Python if you don't already have a strong preference.**
+
+It will allow you to focus more on understanding the assembler rather than dealing with complicated build configurations.
+
+You must choose only one language.
+
+## Step 2. Install the necessary programs
+
+If you choose Python, install:
+
+<box gap={3}>
+  <row align=start gap={3}>
+    <AsyncImage query="Python programming language logo" aspectRatio="1:1" maxWidth="64px"/>
+    <box flex="1" gap={1}>
+      **1. <Entity value="Python" category="software"/>**
+
+      This is the programming language you will use to build the assembler.
+
+      <Link url="https://www.python.org/downloads/" title="Download Python"/>
+    </box>
+  </row>
+  <divider color="subtle"/>
+  <row align=start gap={3}>
+    <AsyncImage query="Visual Studio Code application logo" aspectRatio="1:1" maxWidth="64px"/>
+    <box flex="1" gap={1}>
+      **2. <Entity value="Visual Studio Code" category="software"/>**
+
+      This is where you will write and organize your project files.
+
+      <Link url="https://code.visualstudio.com/" title="Download VS Code"/>
+    </box>
+  </row>
+  <divider color="subtle"/>
+  <row align=start gap={3}>
+    <AsyncImage query="Git version control logo" aspectRatio="1:1" maxWidth="64px"/>
+    <box flex="1" gap={1}>
+      **3. <Entity value="Git" category="software"/>**
+
+      This records the history of your project and saves your progress.
+
+      <Link url="https://git-scm.com/downloads" title="Download Git"/>
+    </box>
+  </row>
+  <divider color="subtle"/>
+  <row align=start gap={3}>
+    <AsyncImage query="GitHub Desktop logo" aspectRatio="1:1" maxWidth="64px"/>
+    <box flex="1" gap={1}>
+      **4. <Entity value="GitHub Desktop" category="software"/>**
+
+      This makes uploading, committing and managing your project easier without having to memorize Git commands.
+
+      <Link url="https://desktop.github.com/" title="Download GitHub Desktop"/>
+    </box>
+  </row>
+</box>
+
+You will also use a terminal (Command Prompt or the VS Code terminal) to run your assembler.
+
+## Step 3. Create your GitHub account
+
+Go to <Link url="https://github.com/" title="GitHub"/> and create an account if you don't have one.
+
+This account will be used to store your project and show your instructor your development progress.
+
+---
+
+# Part 3 – Create your project repository
+
+This is one of the first things your instructor expects you to do.
+
+## Step 4. Create a private repository
+
+1. Log in to GitHub.
+2. Click the option to create a new repository.
+3. Give it the name:
+
+   `<YOUR_STUDENT_ID>_SICXE`
+
+   For example, if your student ID is 123456, the repository name would be `123456_SICXE`.
+
+4. Set the repository visibility to **Private**.
+5. Initialize it with a README file if appropriate.
+6. Create the repository.
+7. Copy its URL.
+
+**Important clarification about your two PDFs:** The general Git guide recommends public repositories unless an exception applies. However, your SIC/XE course-specific guide explicitly requires a private repository and limits access to you and your assigned TA. Follow the course-specific requirement.
+
+## Step 5. Invite your TA
+
+Your course guide lists three possible TAs:
+
+- Eng. Mohamed Sami
+- Eng. Suzy Adel
+- Eng. Jessica Amged
+
+You must invite only the TA assigned to your course registration.
+
+To do this:
+
+1. Open your repository.
+2. Go to Settings.
+3. Find Collaborators.
+4. Choose the option to add a collaborator.
+5. Enter your assigned TA's email.
+6. Send the invitation.
+7. Make sure the TA accepts it.
+
+## Step 6. Submit your repository link
+
+Your instructor requires you to submit the repository URL at the beginning of the project through the announced Moodle task.
+
+Don't wait until you finish the assembler.
+
+---
+
+# Part 4 – Organize your project folders
+
+## Step 7. Create the required folder structure
+
+Inside your project repository, you need to organize everything.
+
+Your final project should look approximately like this:
+
+<box border radius="lg" padding={3} gap={2}>
+  <row align="center" gap={2}>
+    <icon name="folder" color="#D69E36" size="lg"/>
+    **123456_SICXE/**
+  </row>
+  <box padding={{left:4}} gap={3}>
+    <row align="center" gap={2}>
+      <icon name="folder" color="#D69E36"/>
+      **src/**
+    </row>
+    <text color="secondary" size="xs">All your actual assembler implementation and supporting production files.</text>
+    <row align="center" gap={2}>
+      <icon name="folder" color="#D69E36"/>
+      **test/**
+    </row>
+    <text color="secondary" size="xs">At least four developmental tests you perform while building the project.</text>
+    <row align="center" gap={2}>
+      <icon name="folder" color="#D69E36"/>
+      **test/actual/**
+    </row>
+    <text color="secondary" size="xs">At least three final assessment input samples and their expected outputs.</text>
+    <row align="center" gap={2}>
+      <icon name="folder" color="#D69E36"/>
+      **screenshot/**
+    </row>
+    <text color="secondary" size="xs">Four screenshots showing four different terminal executions.</text>
+    <row align="center" gap={2}>
+      <icon name="file-text" color="secondary"/>
+      **README.md**
+    </row>
+    <text color="secondary" size="xs">Project explanation, language version, instructions, screenshots, tests and important commits.</text>
+    <row align="center" gap={2}>
+      <icon name="file-text" color="secondary"/>
+      **.gitignore**
+    </row>
+    <text color="secondary" size="xs">Prevents unnecessary generated files and temporary files from being uploaded.</text>
+  </box>
+</box>
+
+You can also create an optional `conversation` folder if you want to submit your project-related AI conversations for possible extra marks.
+
+**What each folder means:**
+
+- `src`: Where you develop the actual assembler.
+- `test`: Where you keep tests that you use while developing.
+- `test/actual`: Where you keep your final assessment samples.
+- `screenshot`: Where you store evidence of your assembler running.
+- `README.md`: The instruction manual for your project.
+
+Don't put everything in one folder.
+
+---
+
+# Part 5 – Understand what you need to implement
+
+This is the most important part of the project.
+
+Your assembler has several major responsibilities. I recommend implementing them in the following order.
+
+## Step 8. Understand how assembly source files work
+
+First, you need to understand the structure of a SIC/XE assembly instruction.
+
+An assembly statement generally contains:
+
+| Part | Meaning |
+|---|---|
+| Label | A name representing a memory address |
+| Operation | The instruction or directive |
+| Operand | The value, register or memory location used |
+| Comment | Additional explanation |
+
+For example, look at this instruction:
+
+`LDA VALUE`
+
+- `LDA` means Load Accumulator.
+- `VALUE` represents a location in memory.
+- Your assembler needs to understand that the instruction refers to that location.
+
+You need to learn how to distinguish labels, operations, operands and comments.
+
+Your assembler must also handle:
+- Empty lines.
+- Comment lines.
+- Quoted constants without accidentally changing their contents.
+- Invalid source statements.
+
+Don't start encoding instructions until you understand how the input is structured.
+
+## Step 9. Understand Pass 1
+
+<badge color="info">First major implementation stage</badge>
+
+Pass 1 is responsible for calculating memory addresses.
+
+Imagine your assembly program contains five instructions and some variables.
+
+Each instruction occupies a certain number of bytes. Pass 1 calculates where each one belongs.
+
+You need to understand three important concepts:
+
+**A. OPTAB – Operation Table**
+
+This is a table containing information about supported instructions.
+
+For example:
+
+| Instruction | Opcode | Format |
+|---|---|---|
+| ADD | 18 | 3/4 |
+| LDA | 00 | 3/4 |
+| COMP | 28 | 3/4 |
+| RSUB | 4C | 3/4 |
+| CLEAR | B4 | 2 |
+
+Your assembler uses this table to know which instructions are valid and how many bytes they occupy.
+
+**B. LOCCTR – Location Counter**
+
+This tracks the current memory address.
+
+For example:
+
+Imagine the first instruction starts at address `000000`.
+
+If it occupies three bytes, the next instruction starts at `000003`.
+
+If the next instruction occupies two bytes, the following instruction starts at `000005`.
+
+This continues throughout the program.
+
+**C. SYMTAB – Symbol Table**
+
+This stores labels and their assigned addresses.
+
+For example:
+
+| Label | Address |
+|---|---|
+| FIRST | 000000 |
+| LOOP | 000006 |
+| VALUE | 000012 |
+
+These are illustrative addresses, not fixed values.
+
+When the assembler sees a label, it records its address so it can find it later.
+
+**D. LITTAB – Literal Table**
+
+This tracks literal values used in assembly instructions.
+
+For example:
+
+`=C'EOF'`
+
+This represents a character literal.
+
+Your assembler must remember the literal and allocate storage for it when it reaches `LTORG` or `END`.
+
+**Your Pass 1 must accomplish:**
+
+- Read and parse the source.
+- Recognize instructions and directives.
+- Determine instruction sizes.
+- Update LOCCTR.
+- Build SYMTAB.
+- Track LITTAB.
+- Detect duplicate labels and invalid statements.
+- Allocate pending literals.
+- Calculate program length.
+
+Don't worry about machine-code generation yet. That's Pass 2.
+
+## Step 10. Understand Pass 2
+
+<badge color="info">Second major implementation stage</badge>
+
+Pass 2 takes the information collected during Pass 1 and converts the assembly program into machine code.
+
+For example:
+
+If Pass 1 discovers that `VALUE` is stored at address `000012`, Pass 2 can use that address when encoding an instruction that references `VALUE`.
+
+This is particularly important when an instruction references a label that appears later in the source file.
+
+These are called forward references.
+
+Your Pass 2 needs to:
+
+1. Read the saved information from Pass 1.
+2. Look up labels in SYMTAB.
+3. Resolve forward references.
+4. Determine addressing modes.
+5. Encode instructions.
+6. Encode initialized data.
+7. Generate object records.
+8. Report invalid instructions or operands.
+
+One important distinction: Pass 1 determines addresses; Pass 2 generates the actual object code.
+
+## Step 11. Learn the four instruction formats
+
+Your instructor requires you to support SIC/XE Formats 1, 2, 3 and 4.
+
+<box border radius="lg" gap={3} padding={3}>
+  **Format 1**
+  <row align="center" justify="between">
+    <title size="2xl" color="default" tabularNums>1 byte</title>
+    <badge>Simple</badge>
+  </row>
+  Contains an 8-bit opcode and no operand.
+
+  Example instruction: `FIX`
+
+  <divider color="subtle"/>
+  **Format 2**
+  <row align="center" justify="between">
+    <title size="2xl" color="default" tabularNums>2 bytes</title>
+    <badge>Registers</badge>
+  </row>
+  Contains an opcode and two 4-bit fields, commonly representing registers.
+
+  Example instruction: `COMPR A,B`
+
+  <divider color="subtle"/>
+  **Format 3**
+  <row align="center" justify="between">
+    <title size="2xl" color="default" tabularNums>3 bytes</title>
+    <badge>Memory addressing</badge>
+  </row>
+  Contains the opcode, addressing flags and a 12-bit displacement/address field.
+
+  Example instruction: `LDA VALUE`
+
+  <divider color="subtle"/>
+  **Format 4**
+  <row align="center" justify="between">
+    <title size="2xl" color="default" tabularNums>4 bytes</title>
+    <badge color="success">Extended</badge>
+  </row>
+  Contains the opcode, addressing flags and a 20-bit address field.
+
+  Example instruction: `+JSUB TARGET`
+</box>
+
+You need to understand how each format is encoded into hexadecimal.
+
+For Format 3 and 4, you also need to understand addressing flags:
+
+- Simple addressing.
+- Immediate addressing (`#`).
+- Indirect addressing (`@`).
+- Indexed addressing (`,X`).
+
+Another important topic is PC-relative and base-relative addressing.
+
+For Format 3:
+- First try PC-relative addressing.
+- If the displacement doesn't fit, try compatible BASE-relative addressing.
+- If neither works, report an error.
+- Absolute values can be encoded directly when representable.
+
+You must also test the boundary values, not just normal examples.
+
+## Step 12. Implement the directives
+
+Directives tell your assembler how to organize memory and data.
+
+Your project requires the following:
+
+| Directive | What it does |
+|---|---|
+| START | Sets the program's starting address |
+| END | Marks the end and specifies the entry address |
+| BYTE | Defines byte-sized data |
+| WORD | Defines a three-byte word |
+| RESB | Reserves a specified number of bytes |
+| RESW | Reserves a specified number of words |
+| BASE | Sets the base-relative reference value |
+| NOBASE | Clears the active base value |
+| LTORG | Allocates pending literals at the current address |
+
+You need to understand each one and how it affects LOCCTR and object-code generation.
+
+For example:
+
+- `RESB` reserves memory but doesn't generate initialized object bytes.
+- `WORD` generates three bytes of data.
+- `BYTE` generates the specified character or hexadecimal bytes.
+- `BASE` and `NOBASE` don't generate object bytes.
+
+You also need to support character and hexadecimal literals and repeated literal reuse.
+
+**Important:** Don't implement everything from the SIC/XE textbook. Your guide specifically excludes `EXTDEF`, `EXTREF`, `USE`, `CSECT`, `ORG`, `EQU`, and D/R records.
+
+## Step 13. Generate the object program
+
+<badge color="success">Required final output</badge>
+
+Your assembler must generate four types of object records.
+
+| Record | Purpose |
+|---|---|
+| H – Header | Program name, starting address and program length |
+| T – Text | The actual generated object bytes |
+| M – Modification | Indicates fields that need relocation |
+| E – End | Specifies the execution entry address |
+
+Your output must follow the formatting rules in the project guide.
+
+For example, the guide gives this sample:
+
+```text
+H^DEMO ^000000^000013
+T^000000^0D^C8^A003^010005^0F2004^4B100010
+T^000010^03^4F0000
+M^00000A^05
+E^000000
+```
+
+You should study this example carefully.
+
+Pay attention to:
+- The caret separators.
+- Address formatting.
+- Text record byte counts.
+- The 30-byte maximum for each text record.
+- Gaps caused by reserved memory.
+- Modification record locations.
+- Program length.
+
+You should be able to explain why every record exists.
+
+---
+
+# Part 6 – Test your assembler
+
+## Step 14. Create at least four development tests
+
+These belong in `/test`.
+
+They should be created and executed as you develop your assembler.
+
+I recommend starting with:
+
+| Test | What you should check |
+|---|---|
+| Test 1 | Simple program with basic instructions |
+| Test 2 | Instructions using different formats |
+| Test 3 | Labels, forward references and addressing |
+| Test 4 | Invalid instructions or operands |
+
+These are suggested development tests, not a substitute for the complete assessment coverage.
+
+## Step 15. Create at least three final test samples
+
+These belong in `/test/actual`.
+
+The three samples must collectively cover all the required assessment cases.
+
+I suggest organizing your testing around:
+
+**Sample 1 – Successful assembly**
+- START and END.
+- Several instructions.
+- Labels.
+- BYTE and WORD.
+- Different instruction formats.
+- Correct object records.
+
+**Sample 2 – Addressing and boundary cases**
+- Immediate and indirect addressing.
+- Indexed addressing.
+- PC-relative addressing.
+- BASE-relative addressing.
+- Format 4.
+- Literal pools.
+- Addressing boundaries.
+
+**Sample 3 – Invalid inputs**
+- Unknown instructions.
+- Invalid registers.
+- Invalid operands.
+- Duplicate labels.
+- Invalid expressions.
+- Invalid constants.
+- Memory address overflow.
+
+For each sample, document what you expect the assembler to produce.
+
+Also, the assembler must report the source line and reason for errors where possible. It must not claim successful assembly when it has generated incomplete or invalid output.
+
+---
+
+# Part 7 – GitHub development and commits
+
+This part is extremely important because your instructor is not only grading the final program.
+
+They are also grading how you developed it.
+
+## Step 16. Work in small increments
+
+Don't build the entire assembler first and upload everything at the end.
+
+Your development process should look like this:
+
+<list connector="solid" marker="number" gap={2}>
+  <list-item>
+    **Choose one small feature**
+
+    Example: Understand and implement the parsing of assembly source lines.
+  </list-item>
+  <list-item>
+    **Implement that feature yourself**
+
+    Make the changes in your project.
+  </list-item>
+  <list-item>
+    **Test it**
+
+    Run your program and check the actual result.
+  </list-item>
+  <list-item>
+    **Inspect your changes**
+
+    Check that you haven't accidentally modified unrelated files.
+  </list-item>
+  <list-item>
+    **Commit the completed work**
+
+    Record the change with a meaningful description written in your own words.
+  </list-item>
+  <list-item>
+    **Push it to GitHub**
+
+    Make the progress visible in your repository.
+  </list-item>
+  <list-item>
+    **Move to the next feature**
+
+    Repeat the process.
+  </list-item>
+</list>
+
+## Step 17. Understand commits
+
+A commit is like a saved checkpoint in your project's development history.
+
+For example, you might complete:
+
+- Repository setup.
+- Source parsing.
+- Opcode table.
+- Symbol table.
+- Pass 1.
+- Instruction encoding.
+- Pass 2.
+- Object records.
+- Error handling.
+- Testing.
+
+Each completed increment should have its own meaningful commit.
+
+Your commit description should explain three things:
+
+1. What you changed.
+2. How you approached the change.
+3. What your tests showed.
+
+**Very important:** Your SIC/XE guide explicitly says that AI must not write your commit subjects or descriptions. You must write those yourself.
+
+You should also avoid making artificial commits after finishing the entire project. Your actual development timeline matters.
+
+---
+
+# Part 8 – Run your program
+
+## Step 18. Make sure it runs from the terminal
+
+Your project must be a command-line application.
+
+The expected workflow is:
+
+1. Open the terminal.
+2. Navigate to your project.
+3. Run your assembler.
+4. Give it an assembly source file.
+5. Let it generate an object file.
+6. Display the generated output or relevant diagnostic in the terminal.
+
+For example, the expected overall workflow is:
+
+<box border radius="lg" padding={3} gap={2}>
+  <row align="center" gap={2}>
+    <icon name="file-code" color="#D69E36"/>
+    **Input:** `input1.asm`
+  </row>
+  <icon name="arrow-down" color="secondary"/>
+  <row align="center" gap={2}>
+    <icon name="terminal" color="secondary"/>
+    **Execute:** Your assembler
+  </row>
+  <icon name="arrow-down" color="secondary"/>
+  <row align="center" gap={2}>
+    <icon name="file-text" color="#16A34A"/>
+    **Output:** `output1.obj`
+  </row>
+</box>
+
+You must include the appropriate runnable entry point.
+
+If you use Python, this is your `.py` entry-point script.
+
+If you use C++ or C#, the course guide requires a runnable Windows executable and any necessary companion files, with the appropriate build and runtime information documented.
+
+## Step 19. Take four screenshots
+
+You need four different screenshots inside `/screenshot`.
+
+Each screenshot must show:
+
+- The command you executed.
+- The input file used.
+- The result.
+
+I suggest capturing:
+
+1. A successful basic assembly.
+2. A successful assembly involving different instruction formats.
+3. A successful assembly involving addressing and object records.
+4. An invalid input that produces an error diagnostic.
+
+Take the screenshots yourself by running your actual program.
+
+---
+
+# Part 9 – Prepare your README
+
+## Step 20. Create your project documentation
+
+Your README is the first document your TA can use to understand your project.
+
+It should include:
+
+1. Project title.
+2. Short project description.
+3. Programming language and version.
+4. Required software and dependencies.
+5. How to build or prepare the project.
+6. Exact command to run the assembler.
+7. Explanation of Pass 1.
+8. Explanation of Pass 2.
+9. Project folder structure.
+10. Test descriptions and expected results.
+11. Links to your four screenshots.
+12. Links to important commits and development evidence.
+13. Known limitations.
+
+Make sure the instructions actually work on a fresh terminal session.
+
+---
+
+# Part 10 – Final submission
+
+## Step 21. Check everything before submitting
+
+Here is your final checklist based on your course requirements.
+
+{@body const sections = [{name:"Initial setup",items:["Choose Python, C++ or C#","Install your development tools","Create your GitHub account","Create your private ID_SICXE repository","Invite your assigned TA","Submit your repository URL through Moodle"]},{name:"Project organization",items:["Create /src","Create /test","Create /test/actual","Create /screenshot","Create README.md","Create .gitignore"]},{name:"Assembler implementation",items:["Understand source parsing","Implement OPTAB and LOCCTR","Build SYMTAB and LITTAB","Complete Pass 1","Resolve forward references in Pass 2","Support instruction Formats 1–4","Support addressing modes","Implement all required directives","Implement literal allocation","Generate H, T, M and E records","Implement error handling"]},{name:"Testing and evidence",items:["Create at least four developmental tests","Create at least three final assessment samples","Cover all required boundary cases","Test invalid inputs and expressions","Verify expected object output","Capture four distinct terminal screenshots"]},{name:"Final documentation and submission",items:["Complete README.md","Verify the run command works","Push all required files to GitHub","Check your commit history","Verify your TA has repository access","Submit the required materials through Moodle","Prepare for the paper-based assessment"]}]}
+{@body const [done,setDone] = DIL.useState([])}
+{@body const total = sections.reduce((n,s)=>n+s.items.length,0)}
+<box border radius="lg" padding={3} gap={3}>
+  <box gap={1}>
+    <row justify="between" align="center">
+      **Your project progress**
+      <title size="xl" color="success" tabularNums>{Math.round(done.length/total*100)}%</title>
+    </row>
+    <box background="surface-tertiary" height="9px" radius="full" clip>
+      <box background="#16A34A" height="9px" radius="full" width={`${done.length/total*100}%`}/>
+    </box>
+    <text color="secondary" size="xs" tabularNums>{done.length} of {total} tasks completed</text>
+  </box>
+  {#each sections as section,i}
+    <divider color="subtle"/>
+    **{i+1}. {section.name}**
+    {#each section.items as item}
+      <checkbox key={item} checked={done.includes(item)} onChange={v=>setDone(old=>v?[...old,item]:old.filter(x=>x!==item))}>{item}</checkbox>
+    {/each}
+  {/each}
+  <button block color="secondary" variant="outline" onClick={()=>setDone([])}>Reset checklist</button>
+</box>
+
+---
+
+# Part 11 – Prepare for your university assessment
+
+Your project doesn't end when you upload it.
+
+Your guide states that you will have a paper-based assessment after the submission deadline.
+
+You should be able to explain:
+
+- What an assembler does.
+- Why two passes are necessary.
+- The difference between Pass 1 and Pass 2.
+- How LOCCTR works.
+- What OPTAB, SYMTAB and LITTAB contain.
+- How forward references are resolved.
+- The difference between Formats 1, 2, 3 and 4.
+- How PC-relative and BASE-relative addressing work.
+- How object records are generated.
+- Why modification records are needed.
+- How your error-handling system works.
+- How you tested your implementation.
+
+The best way to prepare is to understand every feature as you implement it, rather than trying to memorize everything at the end.
+
+---
+
+# My recommended order for completing the project
+
+Don't try to do all of this in one day. Follow this sequence:
+
+| Stage | Your main goal |
+|---|---|
+| 1 | Install programs and set up GitHub |
+| 2 | Create folders and README |
+| 3 | Understand SIC/XE assembly syntax |
+| 4 | Understand tables and source parsing |
+| 5 | Build Pass 1 |
+| 6 | Learn and implement instruction formats |
+| 7 | Build Pass 2 |
+| 8 | Implement directives and literals |
+| 9 | Generate object records |
+| 10 | Test and debug everything |
+| 11 | Prepare screenshots and documentation |
+| 12 | Final GitHub and Moodle submission |
+
+**One final piece of advice:** Don't rush into writing the assembler. Understanding the theory first will make the implementation much easier, especially when you reach Pass 2 and instruction encoding.
+
+## Let's start with Step 1 together
+
+I want to guide you through this project one stage at a time, explaining what you're doing and why before moving to the next stage.
+
+First, tell me which programming language you're planning to use. 
+
+{@body const [language,setLanguage] = DIL.useState("Python")}
+{@body const [experience,setExperience] = DIL.useState("Beginner")}
+<box border radius="lg" padding={3} gap={3}>
+  **1. Which programming language will you use?**
+  <radio-group direction="col" value={language} onChange={setLanguage}>
+    <radio value="Python">Python</radio>
+    <radio value="C++">C++</radio>
+    <radio value="C#">C#</radio>
+    <radio value="Not sure yet">I'm not sure yet</radio>
+  </radio-group>
+  <divider color="subtle"/>
+  **2. How comfortable are you with programming?**
+  <radio-group direction="col" value={experience} onChange={setExperience}>
+    <radio value="Beginner">Beginner – I need explanations from the basics</radio>
+    <radio value="Intermediate">Intermediate – I understand programming basics</radio>
+    <radio value="Advanced">Advanced – I'm comfortable with programming</radio>
+  </radio-group>
+  <button block onClick={()=>GenUI.issueNewTurn("I plan to use "+language+". My programming experience is: "+experience+". Please guide me through setting up this SIC/XE university project step by step, explaining everything without generating the whole code.")}>Start my project step by step</button>
+</box>
+
+
+
+----------------------------------------
+
+User:
+i didnt add git ignore how to add it
+
+----------------------------------------
+
+Assistant:
+No problem! You can add a `.gitignore` file even if you've already created your GitHub repository. It tells Git which files and folders **not to upload** to GitHub.
+
+I'll walk you through it step by step. You don't need to change any of your existing code.
+
+## Step 1: Open your project folder
+
+Open your SIC/XE project folder in VS Code.
+
+You should see something like:
+
+```text
+YourProject/
+├── src/
+├── test/
+├── screenshot/
+└── README.md
+```
+
+## Step 2: Create the `.gitignore` file
+
+1. In VS Code, find the main project folder in the left Explorer panel.
+2. Right-click the main folder.
+3. Select **New File**.
+4. Name the file exactly:
+
+   `.gitignore`
+
+Make sure it is not named `.gitignore.txt`.
+
+## Step 3: Add these contents
+
+Since your project is likely in Python, put the following inside `.gitignore`:
+
+<CodeBlock language="gitignore" editable>
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# IDE settings
+.vscode/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.log
+</CodeBlock>
+
+These rules prevent temporary files, Python cache files, and virtual environments from being uploaded.
+
+**Important:** Do not add `src/`, `test/`, `screenshot/`, or `README.md` to `.gitignore`. Your lecturer needs to see those project files.
+
+## Step 4: Save the file
+
+Press `Ctrl + S`.
+
+Your folder should now look like this:
+
+```text
+YourProject/
+├── src/
+├── test/
+├── screenshot/
+├── README.md
+└── .gitignore
+```
+
+## Step 5: Upload it to GitHub
+
+If you're using the VS Code terminal:
+
+1. Open **Terminal → New Terminal**.
+2. Make sure the terminal is inside your main project folder.
+3. Run these commands one at a time:
+
+```bash
+git add .gitignore
+git commit -m "Add gitignore file"
+git push
+```
+
+If you're using GitHub Desktop, the `.gitignore` file should appear in the changed files list. Write your own commit summary, then click **Commit to main** and **Push origin**.
+
+<badge color="success">That's it!</badge> Your `.gitignore` is now part of your repository.
+
+**One question:** Are you using VS Code with the terminal, or GitHub Desktop? I can guide you through the exact buttons and steps for your setup.
+
+----------------------------------------
+
+User:
+i want to do this in antigravity how
+
+----------------------------------------
+
+Assistant:
+You can do it directly inside **Antigravity**—you don't need to open VS Code or GitHub Desktop.
+
+The easiest way is to create the `.gitignore` file through Antigravity's file explorer.
+
+## Step 1: Open your project in Antigravity
+
+Open the folder containing your SIC/XE project. Make sure you're at the main project folder, where you can see folders such as `src`, `test`, and your `README.md`.
+
+## Step 2: Ask the Antigravity agent to create it
+
+Open the Agent chat panel and paste this instruction:
+
+<WritingBlock id="62841" variant="chat_message">In the root folder of my SIC/XE university project, create a file named `.gitignore`.
+
+My project uses Python. Add appropriate ignore rules for:
+- Python cache files (`__pycache__`, `.pyc`)
+- Virtual environments (`venv`, `.venv`, `env`)
+- IDE settings (`.vscode`)
+- Operating system temporary files (`.DS_Store`, `Thumbs.db`)
+- Temporary and log files (`*.tmp`, `*.log`)
+
+Do not modify, delete, or move any existing files. Do not change my source code or Git settings. Only create the `.gitignore` file.</WritingBlock>
+
+Choose **Local Mode** if Antigravity asks which mode to use, so the change is made in your actual project folder. <Cite refs={["turn938365search0","turn938365search1"]}/>
+
+## Step 3: Review the changes
+
+Antigravity should propose creating `.gitignore`.
+
+1. Review the proposed change.
+2. Make sure it only creates `.gitignore`.
+3. Approve the change.
+4. Check that the file appears in your project explorer.
+
+## Step 4: Commit it to GitHub
+
+Once the file exists, ask Antigravity:
+
+"Please show me how to commit and push only the new `.gitignore` file to my existing GitHub repository. Don't commit anything else."
+
+Follow its instructions and review the files before confirming.
+
+**One thing:** Are you using Python for your SIC/XE project, or did you choose C++ or C#? The `.gitignore` rules should match your language.
+
+----------------------------------------
+
+User:
+how to open tje
+
+----------------------------------------
+
+Assistant:
+Do you mean **how to open the Agent chat panel** in Antigravity?
+
+If yes, try this:
+
+1. Open Antigravity.
+2. Open your SIC/XE project.
+3. Look on the right side for the **Agent** panel.
+4. If it's hidden, look for the Agent icon in the sidebar or use the menu **View → Open Agent Manager**.
+5. Click the chat area and paste the instruction I gave you.
+
+If you meant how to open the `.gitignore` file itself, tell me and I'll walk you through that instead.
+
+----------------------------------------
+
+User:
+how to open the project i made on github in antigravity
+
+----------------------------------------
+
+Assistant:
+You can open your existing GitHub project in **Antigravity** by cloning your repository. I'll guide you step by step.
+
+## Step 1: Copy your GitHub repository link
+
+1. Open [GitHub](https://github.com).
+2. Sign in to your account.
+3. Open the SIC/XE repository you created.
+4. Click the green **Code** button.
+5. Select **HTTPS**.
+6. Click the copy icon.
+
+Your link should look something like:
+
+`https://github.com/yourusername/yourID_SICXE.git`
+
+<AsyncImage query="GitHub repository green Code button HTTPS clone URL dropdown screenshot" aspectRatio="16:9" width="100%" />
+
+## Step 2: Open Antigravity
+
+1. Launch Antigravity.
+2. On the welcome screen, look for **Clone Repository**.
+3. Click it.
+4. Paste the GitHub link you copied.
+5. Press Enter.
+
+<AsyncImage query="Google Antigravity IDE welcome screen clone repository option" aspectRatio="16:9" width="100%" />
+
+## Step 3: Choose where to save your project
+
+Antigravity will ask you where to save the project on your computer.
+
+For example, create or choose a folder called:
+
+`Documents/University Projects/`
+
+Click **Select Folder** or **Clone**.
+
+## Step 4: Open the project
+
+After cloning finishes, Antigravity should open your project.
+
+You should see your project files on the left side.
+
+## Step 5: Check that GitHub is connected
+
+Open the terminal in Antigravity and enter:
+
+```bash
+git status
+```
+
+If it displays something like `On branch main`, your local project is connected to its Git repository.
+
+---
+
+<badge color="success">Important</badge> Since your university project repository must be private, make sure you sign in to the GitHub account that has access to it. If GitHub asks for authentication, complete the sign-in.
+
+**Tell me what you see when you open Antigravity:** is it showing a welcome screen, or do you already have another project open? I can guide you from that exact screen.
+
+----------------------------------------
+
+User:
+linked it what do i do next
+
+----------------------------------------
+
+Assistant:
+Great! Now that your GitHub repository is linked to Antigravity, let's prepare it properly before you start building the SIC/XE assembler.
+
+**For now, don't ask Antigravity to build the assembler.** We'll set up the project first, then work through it step by step so you understand everything for your university assessment.
+
+## Step 1: Check that your project opened correctly
+
+Look at the left-hand file explorer in Antigravity.
+
+You should see your project files and folders. If the repository is empty, that's okay too.
+
+## Step 2: Create the project structure
+
+Your assignment requires these folders:
+
+```text
+YourProject/
+├── src/
+├── test/
+│   └── actual/
+├── screenshot/
+├── conversation/
+├── README.md
+└── .gitignore
+```
+
+The `conversation` folder is optional. The others are part of the required project organization.
+
+## Step 3: Ask Antigravity to prepare the folders
+
+Open the Agent chat panel and paste this:
+
+<WritingBlock id="73519" variant="chat_message">Please inspect my existing SIC/XE project repository.
+
+I want you to:
+1. Create the required folders: `src`, `test`, `test/actual`, and `screenshot`.
+2. Create a `README.md` file if one does not already exist.
+3. Create a `.gitignore` file with suitable Python ignore rules.
+4. Create an optional `conversation` folder.
+5. Do not delete, rename, or modify any existing files.
+6. Do not write any assembler code yet.
+
+After making the changes, show me the resulting project folder structure and explain what each folder is for.</WritingBlock>
+
+Review the changes Antigravity proposes before approving them.
+
+## Step 4: Save your changes to GitHub
+
+After the folders and files are created:
+
+1. Open the Source Control panel in Antigravity (usually the branch-shaped icon).
+2. Review the changed files.
+3. Enter your own commit message describing the changes.
+4. Click **Commit**.
+5. Click **Push** or **Sync Changes** to upload them to GitHub.
+
+Remember to write your own commit descriptions, as required by your course.
+
+## Step 5: Tell me what you see
+
+<text weight="medium">Have you successfully opened your repository in Antigravity?</text>
+
+{@body const [status,setStatus] = DIL.useState("yes")}
+<box border radius="lg" padding={3} gap={3}>
+  <radio-group direction="col" value={status} onChange={setStatus}>
+    <radio value="yes">Yes, I can see my project files on the left.</radio>
+    <radio value="empty">Yes, but the project is empty.</radio>
+    <radio value="error">No, I see an error or something different.</radio>
+  </radio-group>
+  <button block onClick={()=>GenUI.issueNewTurn(status==="yes"?"I can see my project files in Antigravity. Guide me to the next step.":status==="empty"?"My repository opened in Antigravity but it is empty. Guide me.":"I cannot see my repository properly in Antigravity. Help me troubleshoot.")}>Continue</button>
+</box>
+
+We'll take it one step at a time.
+
+----------------------------------------
+
+User:
+i pushed git ignore
+
+----------------------------------------
+
+Assistant:
+Perfect! 🎉 Your `.gitignore` is now pushed to GitHub.
+
+Let's move to the next step: **organizing your SIC/XE project folders.**
+
+### Step 1: Open the Agent chat in Antigravity
+
+Paste this instruction:
+
+<WritingBlock id="82164" variant="chat_message">I have successfully pushed my `.gitignore` file to GitHub.
+
+Now help me organize my SIC/XE university project. Create these folders in the root of my repository:
+
+- `src`
+- `test`
+- `test/actual`
+- `screenshot`
+- `conversation`
+
+Also create `README.md` if it doesn't already exist.
+
+Do not write any assembler code yet. Do not delete or modify existing files. Explain what each folder is for when finished.</WritingBlock>
+
+### Step 2: Review the changes
+
+Make sure Antigravity creates the folders in the correct locations without changing your `.gitignore`.
+
+### Step 3: Push the changes
+
+Open Source Control, review the changes, commit them using your own description, then push to GitHub.
+
+**After that, we'll start understanding the SIC/XE assembler itself and plan Pass 1 before writing any code.**
+
+----------------------------------------
+
+User:
+i cant seem to push the empty folders
+
+----------------------------------------
+
+Assistant:
+That's completely normal! 😊 **Git does not track empty folders.** It only tracks files, so Antigravity may show the folders on your computer but GitHub won't receive them.
+
+The solution is simple: create a small placeholder file inside each empty folder.
+
+## Step 1: Ask Antigravity to create placeholder files
+
+Open the Agent chat and paste this:
+
+<WritingBlock id="62852" variant="chat_message">Git does not track empty folders, so please create an empty placeholder file named `.gitkeep` inside each of these folders:
+
+- `src/.gitkeep`
+- `test/.gitkeep`
+- `test/actual/.gitkeep`
+- `screenshot/.gitkeep`
+- `conversation/.gitkeep`
+
+Do not modify or delete any existing files. Do not write any assembler code. These files are only to ensure Git tracks the folders.</WritingBlock>
+
+## Step 2: Check your folder structure
+
+It should look like this:
+
+```text
+YourProject/
+├── src/
+│   └── .gitkeep
+├── test/
+│   ├── .gitkeep
+│   └── actual/
+│       └── .gitkeep
+├── screenshot/
+│   └── .gitkeep
+├── conversation/
+│   └── .gitkeep
+├── README.md
+└── .gitignore
+```
+
+## Step 3: Push to GitHub
+
+1. Open **Source Control** in Antigravity.
+2. Check that the `.gitkeep` files appear.
+3. Stage the changes.
+4. Write your own commit message, such as `Create project folder structure`.
+5. Commit and push.
+
+## Step 4: Check GitHub
+
+Refresh your repository page. You should now see the folders.
+
+**Don't worry:** `.gitkeep` files are not part of your assembler program. They're just placeholders to preserve the folder structure.
+
+----------------------------------------
+
+User:
+can i skip this part?
+
+----------------------------------------
+
+Assistant:
+Yes! You can absolutely skip creating the `.gitkeep` files. 😊
+
+**You do not need to push empty folders right now.**
+
+Here's what I recommend:
+
+- Keep `.gitignore` pushed to GitHub.
+- Create the required folders locally in Antigravity.
+- As you start adding actual files, Git will automatically track those folders.
+- Push the files when they're ready.
+
+**Important:** Before submitting your university project, make sure all required folders and files are present in GitHub.
+
+Let's move on! Next, we'll plan the assembler's development, starting with **Pass 1**, without writing code yet.
+
+----------------------------------------
+
+User:
+lets go
+
+----------------------------------------
+
+Assistant:
+Let's start! We'll build your SIC/XE assembler gradually, understand every part, and test it as we go.
+
+According to your university project guide, the assembler must be a **two-pass SIC/XE assembler** that runs in the terminal. We'll begin with Pass 1, but first we need to understand what the assembler is actually doing. 
+
+# Lesson 1: Understanding the assembler
+
+Imagine you write this assembly program:
+
+```asm
+COPY    START  1000
+FIRST   LDA    VALUE
+        ADD    FIVE
+        STA    RESULT
+VALUE   WORD   5
+FIVE    WORD   1
+RESULT  RESW   1
+        END    FIRST
+```
+
+Your computer cannot directly execute these assembly instructions. The assembler's job is to translate them into machine code.
+
+The process looks like this:
+
+<box border radius="lg" padding={3} gap={2} align="center">
+  <box background="rgba(59,130,246,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Assembly source file**
+
+    <text color="secondary" size="xs">COPY.asm</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="lg"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Pass 1**
+
+    <text color="secondary" size="xs">Assign addresses and build tables</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="lg"/>
+  <box background="rgba(16,185,129,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Pass 2**
+
+    <text color="secondary" size="xs">Resolve symbols and generate machine code</text>
+  </box>
+  <icon name="arrow-down" color="secondary" size="lg"/>
+  <box background="rgba(59,130,246,0.10)" radius="md" padding={3} width="100%" align="center">
+    **Object program**
+
+    <text color="secondary" size="xs">H, T, M and E records</text>
+  </box>
+</box>
+
+# Lesson 2: What is Pass 1?
+
+Pass 1 does not generate the final machine code.
+
+Its main job is to determine **where everything belongs in memory**.
+
+It does five important things:
+
+1. Reads each assembly source line.
+2. Determines the size of each instruction or directive.
+3. Updates the Location Counter (LOCCTR).
+4. Builds the Symbol Table (SYMTAB).
+5. Tracks literals in the Literal Table (LITTAB).
+
+It also preserves the parsed source information and addresses for Pass 2, and determines program length after allocating the final literal pool. <FileCite ref_id="turn2file1"/>
+
+## Lesson 3: Understand the Location Counter (LOCCTR)
+
+Think of LOCCTR as a marker showing the next available memory address.
+
+For example, our program starts at hexadecimal address `1000`.
+
+- `LDA` is a Format 3 instruction, so it occupies 3 bytes.
+- `ADD` is Format 3, so it occupies 3 bytes.
+- `STA` is Format 3, so it occupies 3 bytes.
+- `WORD` reserves 3 bytes.
+- `RESW 1` reserves 3 bytes.
+
+Let's follow the addresses:
+
+| Assembly line | Size | Address |
+|---|---:|---:|
+| `LDA VALUE` | 3 bytes | 1000 |
+| `ADD FIVE` | 3 bytes | 1003 |
+| `STA RESULT` | 3 bytes | 1006 |
+| `VALUE WORD 5` | 3 bytes | 1009 |
+| `FIVE WORD 1` | 3 bytes | 100C |
+| `RESULT RESW 1` | 3 bytes | 100F |
+
+<text color="secondary" size="xs">All addresses and sizes here are hexadecimal where applicable.</text>
+
+The final LOCCTR is `1012`, meaning the program length is:
+
+\[
+1012_{16}-1000_{16}=12_{16}
+\]
+
+So the program occupies 18 decimal bytes.
+
+**Important:** `RESW 1` reserves three bytes but does not generate initialized object-code bytes.
+
+## Lesson 4: Understand the Symbol Table (SYMTAB)
+
+A symbol is simply a label that represents a memory address.
+
+Look at these lines:
+
+```asm
+VALUE   WORD  5
+FIVE    WORD  1
+RESULT  RESW  1
+```
+
+Pass 1 stores their labels and addresses in a table:
+
+| Symbol | Address |
+|---|---|
+| VALUE | 1009 |
+| FIVE | 100C |
+| RESULT | 100F |
+
+Why do we need this?
+
+Look at:
+
+```asm
+LDA VALUE
+```
+
+When Pass 2 processes this instruction, it needs to know where `VALUE` is located.
+
+Pass 1 has already saved that information in SYMTAB.
+
+This also solves the problem of *forward references*: when an instruction uses a label that appears later in the source program.
+
+## Lesson 5: Understand the other important tables
+
+There are two more concepts you should know.
+
+**OPTAB — Operation Table**
+
+Contains information about instructions, such as:
+
+- Mnemonic: `LDA`
+- Opcode
+- Instruction format
+- Instruction size
+
+Pass 1 uses it to know how many bytes to add to LOCCTR.
+
+**LITTAB — Literal Table**
+
+Stores literals used in assembly instructions.
+
+For example:
+
+```asm
+        LDA =C'EOF'
+```
+
+The literal `=C'EOF'` represents a constant value that needs storage in memory.
+
+Pass 1 tracks it and allocates its address when it encounters `LTORG` or `END`.
+
+<FileCite ref_id="turn2file2"/>
+
+# Lesson 6: Your first Pass 1 exercise
+
+Before we start implementing anything, I want to make sure you understand how the process works.
+
+Try answering these three questions:
+
+{@body const questions=[{q:"If LOCCTR is 2000 and the next instruction is Format 3, what is the next LOCCTR?",opts:["2001","2002","2003","2004"],a:"2003",why:"Format 3 occupies 3 bytes, so 2000 + 3 = 2003 (hexadecimal)."}, {q:"If a label called LOOP is at address 2010, where is that information stored?",opts:["OPTAB","SYMTAB","LITTAB","Object file"],a:"SYMTAB",why:"SYMTAB stores labels and their assigned addresses."},{q:"Does RESW 1 generate initialized object-code bytes?",opts:["Yes, 1 byte","Yes, 3 bytes","No, it only reserves 3 bytes","No, it reserves 1 byte"],a:"No, it only reserves 3 bytes",why:"RESW reserves three bytes per word but does not generate object bytes."}]}
+{@body const [answers,setAnswers]=DIL.useState({})}
+{@body const [submitted,setSubmitted]=DIL.useState(false)}
+<box border radius="lg" padding={3} gap={3}>
+  <row align="center" justify="between">
+    **Quick knowledge check**
+    <badge color="info">3 questions</badge>
+  </row>
+  {#each questions as q,i}
+    <box gap={2}>
+      **{i+1}. {q.q}**
+      <radio-group direction="col" value={answers[i]||""} onChange={v=>{setAnswers(p=>({...p,[i]:v}));setSubmitted(false);}}>
+        {#each q.opts as opt}
+          <radio value={opt}>{opt}</radio>
+        {/each}
+      </radio-group>
+      {#if submitted}
+        <box background="surface-secondary" radius="md" padding={2} gap={1}>
+          <row align="center" gap={2}>
+            {#if answers[i]===q.a}
+              <icon name="check-circle-filled" color="success"/>
+              <text color="success" weight="medium" size="sm">Correct!</text>
+            {:else}
+              <icon name="x-circle" color="danger"/>
+              <text color="danger" weight="medium" size="sm">Correct answer: {q.a}</text>
+            {/if}
+          </row>
+          <text size="sm">{q.why}</text>
+        </box>
+      {/if}
+    </box>
+    {#if i!==2}
+      <divider color="subtle"/>
+    {/if}
+  {/each}
+  <button block disabled={Object.keys(answers).length!==3} onClick={()=>setSubmitted(true)}>Check my answers</button>
+  {#if submitted}
+    <title size="lg" color="success" textAlign="center">{questions.filter((q,i)=>answers[i]===q.a).length} / 3 correct</title>
+  {/if}
+</box>
+
+**One more thing before we touch Antigravity:** Which programming language are you using for the project?
+
+- Python
+- C++
+- C#
+
+Once I know, we'll plan the first small implementation task together.
+
+----------------------------------------
+
+This file was created with GPTAha Free.
+Upgrade: https://www.gptaha.com/pricing?utm_source=export_watermark
