@@ -24,10 +24,12 @@ try:
     from src.optable import OPTAB
     from src.regsetertable import REGTAB
     from src.pass1 import Pass1Result, IntermediateRecord
+    from src.expression import evaluate_expression, ExpressionError
 except ImportError:
     from optable import OPTAB
     from regsetertable import REGTAB
     from pass1 import Pass1Result, IntermediateRecord
+    from expression import evaluate_expression, ExpressionError
 
 
 @dataclass
@@ -39,6 +41,7 @@ class Pass2Record:
     locctr: int
     object_code: str
     intermediate_record: IntermediateRecord
+    is_relocatable_word: bool = False
 
     def get_hex_locctr(self, width: int = 5) -> str:
         """Returns the LOCCTR formatted as an uppercase hexadecimal string."""
@@ -387,29 +390,45 @@ def _encode_byte(operand_str: str, errors: List[str], line_num: int) -> Optional
         return None
 
 
-def _encode_word(operand_str: str, errors: List[str], line_num: int) -> Optional[str]:
+def _encode_word(
+    operand_str: str,
+    symtab: Any,
+    locctr: int,
+    errors: List[str],
+    line_num: int,
+) -> tuple[Optional[str], bool]:
     """
-    Encodes a WORD directive operand as exactly 3 bytes (6 hex digits).
-    Supports two's complement for negative integers.
+    Evaluates a WORD directive operand using the expression evaluator and encodes
+    it as exactly 3 bytes (6 uppercase hex digits, big-endian).
+
+    Returns:
+        tuple (object_code, is_relative) where is_relative is True if an M record
+        is required (relocation == 'RELATIVE').
     """
     clean_op = operand_str.strip()
-    if not re.fullmatch(r"[+-]?\d+", clean_op):
-        errors.append(f"Invalid decimal integer '{operand_str}' for WORD directive on line {line_num}.")
-        return None
+    if not clean_op:
+        errors.append(f"Missing operand for WORD directive on line {line_num}.")
+        return None, False
 
     try:
-        val = int(clean_op, 10)
-    except ValueError:
-        errors.append(f"Cannot parse WORD integer '{operand_str}' on line {line_num}.")
-        return None
+        eval_res = evaluate_expression(clean_op, symtab=symtab, locctr=locctr)
+    except ExpressionError as e:
+        errors.append(f"Expression error for WORD directive on line {line_num}: {e}")
+        return None, False
+    except Exception as e:
+        errors.append(f"Failed to evaluate WORD expression '{operand_str}' on line {line_num}: {e}")
+        return None, False
 
+    val = eval_res.value
     if not (WORD_MIN <= val <= WORD_MAX):
         errors.append(
             f"WORD value {val} on line {line_num} out of valid 24-bit range ({WORD_MIN}..{WORD_MAX})."
         )
-        return None
+        return None, False
 
-    return f"{(val & 0xFFFFFF):06X}"
+    obj_code = f"{(val & 0xFFFFFF):06X}"
+    is_relative = eval_res.is_relative()
+    return obj_code, is_relative
 
 
 def _encode_literal(literal_name: str, errors: List[str], line_num: int) -> Optional[str]:
@@ -519,7 +538,13 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
             # WORD generates 3-byte integer constant
             elif line.base_mnemonic == "WORD":
                 if line.is_valid and line.operand:
-                    obj_code = _encode_word(line.operand, errors, rec.line_num)
+                    obj_code, is_rel = _encode_word(
+                        operand_str=line.operand,
+                        symtab=pass1_result.symtab,
+                        locctr=rec.locctr,
+                        errors=errors,
+                        line_num=rec.line_num,
+                    )
                     if obj_code is not None:
                         records.append(
                             Pass2Record(
@@ -527,6 +552,7 @@ def run_pass2(pass1_result: Pass1Result) -> Pass2Result:
                                 locctr=rec.locctr,
                                 object_code=obj_code,
                                 intermediate_record=rec,
+                                is_relocatable_word=is_rel,
                             )
                         )
             continue
@@ -699,9 +725,19 @@ def generate_object_program(
     flush_t_record()
 
     # 3. Modification Records (M)
-    # M^LOCATION^05
-    # Generate for symbolic Format 4 instructions requiring relocation
+    # M^LOCATION^LENGTH
+    # - Symbolic Format 4 instructions: length 05 half-bytes (address starts at locctr + 1)
+    # - Relocatable WORD statements: length 06 half-bytes (full 3-byte field starts at locctr)
+    # Location is byte offset relative to the program origin (start_addr)
     for r in records:
+        # Check relocatable WORD
+        if r.is_relocatable_word:
+            mod_offset = r.locctr - start_addr
+            mod_line = f"M^{mod_offset:06X}^06"
+            obj_records.append(mod_line)
+            continue
+
+        # Check relocatable Format 4 instruction
         irec = r.intermediate_record
         if irec and irec.parsed_line:
             line = irec.parsed_line
@@ -715,12 +751,16 @@ def generate_object_program(
                         is_numeric = True
 
                 if not is_numeric:
-                    mod_line = f"M^{r.locctr + 1:06X}^05"
+                    mod_offset = r.locctr + 1 - start_addr
+                    mod_line = f"M^{mod_offset:06X}^05"
                     obj_records.append(mod_line)
 
     # 4. End Record (E)
     # E^EXECUTION_ADDRESS
-    exec_start = start_addr
+    # If END has an operand, use its resolved address.
+    # Otherwise, use the address of the first executable instruction.
+    # Fallback to start_addr if no executable instruction exists.
+    exec_start: Optional[int] = None
     for irec in pass1_result.intermediate_records:
         if (
             irec.parsed_line
@@ -735,6 +775,16 @@ def generate_object_program(
                 elif re.fullmatch(r"\d+", end_sym):
                     exec_start = int(end_sym, 10)
             break
+
+    if exec_start is None:
+        # Find first executable instruction (not directive, not literal)
+        for irec in pass1_result.intermediate_records:
+            if not irec.is_literal and irec.parsed_line and irec.parsed_line.is_instruction:
+                exec_start = irec.locctr
+                break
+
+    if exec_start is None:
+        exec_start = start_addr
 
     end_record = f"E^{exec_start:06X}"
     obj_records.append(end_record)

@@ -278,29 +278,11 @@ def run_pass1(parsed_lines: List[ParsedLine]) -> Pass1Result:
                         errors.append(f"Missing operand for BYTE directive on line {line.line_num}.")
 
                 elif line.base_mnemonic == "WORD":
-                    # WORD: occupies 3 bytes; decimal integers only in range [-8,388,608, 8,388,607]
-                    if line.operand is None:
+                    # WORD: occupies exactly 3 bytes; operand can be constant or expression
+                    if line.operand is None or not line.operand.strip():
                         errors.append(f"Missing operand for WORD directive on line {line.line_num}.")
                     else:
-                        op_str = line.operand.strip()
-                        if not re.fullmatch(r"[+-]?\d+", op_str):
-                            errors.append(
-                                f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
-                            )
-                        else:
-                            try:
-                                val = int(op_str, 10)
-                                if WORD_MIN <= val <= WORD_MAX:
-                                    size = 3
-                                else:
-                                    errors.append(
-                                        f"WORD value {val} on line {line.line_num} out of valid range "
-                                        f"({WORD_MIN} through {WORD_MAX})."
-                                    )
-                            except ValueError:
-                                errors.append(
-                                    f"Invalid decimal integer '{line.operand}' for WORD directive on line {line.line_num}."
-                                )
+                        size = 3
 
                 elif line.base_mnemonic == "RESB":
                     # RESB: reserves specified bytes; non-negative decimal integers only
