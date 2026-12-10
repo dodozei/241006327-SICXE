@@ -1,6 +1,6 @@
 # SICXE
 12th project 
-Adham Zeiad 241006327
+
 # SIC/XE Two-Pass Assembler
 
 A Python implementation of a two-pass assembler for the SIC/XE instruction set architecture.
